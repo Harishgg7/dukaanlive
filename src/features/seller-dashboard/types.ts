@@ -1,0 +1,57 @@
+import type { MenuProposal, OrderStatus, SellerOrder, ShopMenu } from "@/lib/contracts";
+
+export type DashboardTab = "menu" | "orders";
+
+export type DashboardMode = "loading" | "live" | "fixture" | "unauthenticated" | "error";
+
+export type MenuItemDraft = {
+  priceInput: string;
+  stockInput: string;
+  soldOut: boolean;
+  /** True when the current field values came from an AI/voice proposal. */
+  hasProposalPrice: boolean;
+  hasProposalStock: boolean;
+  hasProposalSoldOut: boolean;
+};
+
+export type MenuDraftMap = Record<string, MenuItemDraft>;
+
+export type ItemFieldErrors = {
+  price?: string;
+  stock?: string;
+};
+
+export type ChangedItemSummary = {
+  itemId: string;
+  itemName: string;
+  details: string[];
+};
+
+export type DraftEvaluation = {
+  proposal: MenuProposal | null;
+  fieldErrors: Record<string, ItemFieldErrors>;
+  hasErrors: boolean;
+  changedItems: ChangedItemSummary[];
+  tooManyChanges: boolean;
+};
+
+export type ConflictAlert = {
+  title: string;
+  message: string;
+  source: "menu" | "order";
+  orderId?: string;
+};
+
+export type OrderFilter = "all" | OrderStatus;
+
+export type SellerApiResult<T> =
+  | { kind: "ok"; data: T }
+  | { kind: "unauthenticated" }
+  | { kind: "fixture_fallback"; reason: string }
+  | { kind: "conflict"; code: string; message: string }
+  | { kind: "error"; status: number; code: string; message: string };
+
+export type SellerDashboardState = {
+  mode: DashboardMode;
+  shop: { menu: ShopMenu; orders: SellerOrder[] } | null;
+};
