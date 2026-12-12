@@ -231,11 +231,11 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                   >
                     Today&apos;s menu
                   </h2>
-                  <p className="mt-1 text-sm text-ink-muted">
-                    {view.status === "empty"
-                      ? "No dishes are listed right now."
-                      : "Add a dish, then checkout when you're ready."}
-                  </p>
+                  {view.status === "empty" ? (
+                    <p className="mt-1 text-sm text-ink-muted">
+                      No dishes are listed right now.
+                    </p>
+                  ) : null}
                 </div>
 
                 <button
@@ -344,10 +344,6 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                   ))}
                 </ul>
               )}
-
-              <p className="mt-3 text-xs leading-relaxed text-ink-muted">
-                Prices are in INR and follow today&apos;s menu.
-              </p>
             </section>
           </div>
 

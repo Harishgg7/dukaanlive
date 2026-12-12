@@ -47,9 +47,7 @@ export function DishRow({
       : "bg-success";
 
   return (
-    <li
-      className={`flex gap-4 px-4 py-5 sm:gap-5 sm:px-6 sm:py-6 ${soldOut ? "opacity-70" : ""}`}
-    >
+    <li className="flex gap-4 px-4 py-5 sm:gap-5 sm:px-6 sm:py-6">
       <div className="h-24 w-24 shrink-0 self-start overflow-hidden rounded-2xl [&>div]:h-full [&>div]:w-full sm:h-28 sm:w-28">
         <DishArtwork itemId={item.id} name={item.name} />
       </div>
@@ -86,16 +84,7 @@ export function DishRow({
             ) : null}
           </div>
 
-          {soldOut ? (
-            <button
-              type="button"
-              disabled
-              aria-label={`${item.name} is sold out`}
-              className="ml-auto inline-flex min-h-10 cursor-not-allowed items-center rounded-full border border-line bg-cream px-4 text-sm font-semibold text-ink-muted"
-            >
-              Sold out
-            </button>
-          ) : quantity === 0 ? (
+          {soldOut ? null : quantity === 0 ? (
             <button
               type="button"
               onClick={onAdd}
