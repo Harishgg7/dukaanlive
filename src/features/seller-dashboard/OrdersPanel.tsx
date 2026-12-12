@@ -40,11 +40,11 @@ function formatOrderTime(iso: string): string {
 function statusPillStyle(status: OrderStatus): string {
   switch (status) {
     case "pending":
-      return "bg-warning-soft text-warning";
+      return "border border-[#C58B45]/55 bg-[#C58B45]/20 text-[#30180F]";
     case "confirmed":
-      return "bg-success-soft text-success";
+      return "border border-[#30180F] bg-[#30180F] text-[#FFF6E9]";
     case "rejected":
-      return "bg-danger-soft text-danger";
+      return "border border-[#C47756]/55 bg-[#C47756]/18 text-[#30180F]";
   }
 }
 
@@ -90,27 +90,30 @@ function OrderCard({
 
   return (
     <li
-      className={`surface p-4 ${
-        order.status === "pending" ? "border-warning/50" : ""
+      className={`rounded-3xl border bg-[#FFFDF9] p-5 shadow-[0_10px_28px_-18px_rgba(48,24,15,0.22)] transition-all ${
+        order.status === "pending"
+          ? "border-[#C58B45] ring-1 ring-[#C58B45]/25"
+          : "border-[#E8D5B9]"
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-semibold text-ink">
+            <h3 className="font-serif text-lg font-semibold tracking-tight text-[#30180F]">
               {order.buyerName}
             </h3>
-            <span className="rounded-control bg-cream px-2 py-0.5 text-xs font-semibold text-ink">
+            <span className="rounded-full border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 py-0.5 text-xs font-semibold text-[#30180F]">
               Flat {order.flatNumber}
             </span>
           </div>
-          <p className="mt-1 text-xs text-ink-muted">
-            #{shortId} · {formatOrderTime(order.createdAt)}
+          <p className="mt-1 text-xs font-medium text-[#68412D]">
+            <span className="font-mono">#{shortId}</span> ·{" "}
+            {formatOrderTime(order.createdAt)}
           </p>
         </div>
 
         <span
-          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${statusPillStyle(
+          className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${statusPillStyle(
             order.status,
           )}`}
         >
@@ -118,42 +121,44 @@ function OrderCard({
         </span>
       </div>
 
-      <ul className="mt-3 divide-y divide-line rounded-control border border-line bg-cream/60 px-3">
+      <ul className="mt-4 divide-y divide-[#E8D5B9]/70 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-3.5">
         {order.lines.map((line) => (
           <li
             key={line.itemId}
-            className="flex items-center justify-between gap-2 py-2 text-sm"
+            className="flex items-center justify-between gap-3 py-2.5 text-sm"
           >
-            <span className="text-ink">
-              <strong className="font-semibold">{line.quantity}×</strong>{" "}
-              {line.name}
+            <span className="text-[#30180F]">
+              <strong className="font-semibold tabular-nums">
+                {line.quantity}×
+              </strong>{" "}
+              <span className="font-medium">{line.name}</span>
             </span>
-            <span className="shrink-0 font-medium text-ink-muted">
+            <span className="shrink-0 font-semibold tabular-nums text-[#68412D]">
               {formatPaise(line.unitPricePaise * line.quantity)}
             </span>
           </li>
         ))}
       </ul>
 
-      <div className="mt-3 flex items-center justify-between gap-2 text-sm">
-        <span className="text-ink-muted">
-          Method:{" "}
-          <strong className="font-semibold uppercase text-ink">
+      <div className="mt-3.5 flex items-center justify-between gap-2 px-0.5 text-sm">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#68412D]">
+          Method
+          <strong className="rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-[#30180F]">
             {order.paymentMethod}
           </strong>
         </span>
-        <span className="text-base font-semibold text-ink">
-          Total {formatPaise(order.totalPaise)}
+        <span className="font-serif text-lg font-semibold tabular-nums text-[#30180F]">
+          {formatPaise(order.totalPaise)}
         </span>
       </div>
 
       {order.status === "pending" ? (
-        <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-line pt-3">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#E8D5B9]/80 pt-4">
           <button
             type="button"
             disabled={isBusy}
             onClick={() => onOrderAction(order.orderId, "confirm")}
-            className="min-h-11 rounded-control bg-success px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-55"
+            className="min-h-12 rounded-2xl bg-[#30180F] px-4 py-2.5 text-sm font-semibold text-[#FFF6E9] shadow-xs transition-all hover:bg-[#68412D] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busyState === "confirm" ? "Confirming…" : "Confirm"}
           </button>
@@ -161,23 +166,23 @@ function OrderCard({
             type="button"
             disabled={isBusy}
             onClick={() => onOrderAction(order.orderId, "reject")}
-            className="min-h-11 rounded-control border border-danger/40 bg-danger-soft/60 px-4 py-2.5 text-sm font-semibold text-danger hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-55"
+            className="min-h-12 rounded-2xl border border-[#C47756]/60 bg-[#C47756]/12 px-4 py-2.5 text-sm font-semibold text-[#30180F] transition-all hover:bg-[#C47756]/22 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busyState === "reject" ? "Rejecting…" : "Reject"}
           </button>
         </div>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8D5B9]/80 pt-3.5">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
             Payment
           </span>
           <span
-            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
               order.paymentStatus === "paid"
-                ? "bg-success-soft text-success"
-                : "bg-warning-soft text-warning"
+                ? "border-[#C58B45]/50 bg-[#C58B45]/22 text-[#30180F]"
+                : "border-[#E8D5B9] bg-[#E8D5B9]/65 text-[#68412D]"
             }`}
           >
             {order.paymentStatus === "paid" ? "Paid" : "Unpaid"}
@@ -185,7 +190,7 @@ function OrderCard({
         </div>
 
         <div
-          className="inline-flex rounded-control border border-line bg-cream p-0.5"
+          className="inline-flex rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-1"
           role="group"
           aria-label={`Payment status for ${order.buyerName}`}
         >
@@ -194,10 +199,10 @@ function OrderCard({
             disabled={isBusy || order.paymentStatus === "unpaid"}
             aria-pressed={order.paymentStatus === "unpaid"}
             onClick={() => onPaymentChange(order.orderId, "unpaid")}
-            className={`min-h-10 rounded-[0.45rem] px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               order.paymentStatus === "unpaid"
-                ? "bg-warning text-white shadow-xs"
-                : "text-ink-muted hover:text-ink"
+                ? "bg-[#68412D] text-[#FFF6E9] shadow-xs"
+                : "text-[#68412D] hover:text-[#30180F]"
             } disabled:cursor-default`}
           >
             Unpaid
@@ -207,10 +212,10 @@ function OrderCard({
             disabled={isBusy || order.paymentStatus === "paid"}
             aria-pressed={order.paymentStatus === "paid"}
             onClick={() => onPaymentChange(order.orderId, "paid")}
-            className={`min-h-10 rounded-[0.45rem] px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               order.paymentStatus === "paid"
-                ? "bg-success text-white shadow-xs"
-                : "text-ink-muted hover:text-ink"
+                ? "bg-[#C58B45] text-[#30180F] shadow-xs"
+                : "text-[#68412D] hover:text-[#30180F]"
             } disabled:cursor-default`}
           >
             Paid
@@ -221,14 +226,14 @@ function OrderCard({
       {errorMessage ? (
         <div
           role="alert"
-          className="mt-3 rounded-control border border-danger/30 bg-danger-soft px-3 py-2.5 text-xs text-danger"
+          className="mt-3.5 rounded-2xl border border-[#C47756] bg-[#C47756]/14 px-3.5 py-3 text-xs text-[#30180F]"
         >
-          <p className="font-medium">{errorMessage}</p>
+          <p className="font-medium leading-relaxed">{errorMessage}</p>
           <button
             type="button"
             onClick={onRefresh}
             disabled={refreshing}
-            className="mt-1.5 font-semibold text-ink underline disabled:opacity-50"
+            className="mt-2 font-semibold text-[#30180F] underline decoration-[#C58B45] decoration-2 underline-offset-4 disabled:opacity-50"
           >
             {refreshing ? "Refreshing…" : "Refresh orders & stock"}
           </button>
@@ -286,16 +291,20 @@ export function OrdersPanel({
       {conflict ? (
         <div
           role="alert"
-          className="surface border-warning/50 bg-warning-soft p-4"
+          className="rounded-3xl border border-[#C47756] bg-[#C47756]/12 p-5 shadow-xs"
         >
-          <p className="text-sm font-semibold text-ink">{conflict.title}</p>
-          <p className="mt-1 text-sm text-ink-muted">{conflict.message}</p>
-          <div className="mt-3">
+          <p className="font-serif text-base font-semibold text-[#30180F]">
+            {conflict.title}
+          </p>
+          <p className="mt-1 text-sm leading-relaxed text-[#68412D]">
+            {conflict.message}
+          </p>
+          <div className="mt-3.5">
             <button
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
-              className="min-h-10 rounded-control bg-brand px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+              className="min-h-11 rounded-2xl bg-[#30180F] px-4 py-2 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] disabled:opacity-60"
             >
               {refreshing ? "Refreshing…" : "Refresh orders & menu"}
             </button>
@@ -303,12 +312,18 @@ export function OrdersPanel({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
-          <h2 id={headingId} className="text-lg font-semibold text-ink">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C58B45]">
+            Neighbourhood Queue
+          </p>
+          <h2
+            id={headingId}
+            className="mt-0.5 font-serif text-xl font-semibold tracking-tight text-[#30180F]"
+          >
             Customer orders
           </h2>
-          <p className="text-xs text-ink-muted">
+          <p className="text-xs text-[#68412D]">
             {counts.pending} pending · {counts.unpaid} awaiting payment
           </p>
         </div>
@@ -317,7 +332,7 @@ export function OrdersPanel({
           type="button"
           onClick={onRefresh}
           disabled={refreshing}
-          className="min-h-10 rounded-control border border-line bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:bg-cream disabled:opacity-50"
+          className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
         >
           {refreshing ? "Refreshing…" : "Refresh"}
         </button>
@@ -336,10 +351,10 @@ export function OrdersPanel({
               type="button"
               aria-pressed={active}
               onClick={() => setFilter(item.id)}
-              className={`min-h-10 shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              className={`min-h-10 shrink-0 rounded-full border px-4 py-1.5 text-xs font-semibold tabular-nums transition-all ${
                 active
-                  ? "border-brand bg-brand text-white"
-                  : "border-line bg-card text-ink-muted hover:text-ink"
+                  ? "border-[#30180F] bg-[#30180F] text-[#FFF6E9] shadow-xs"
+                  : "border-[#E8D5B9] bg-[#FFFDF9] text-[#68412D] hover:border-[#C58B45] hover:text-[#30180F]"
               }`}
             >
               {item.label} ({item.count})
@@ -349,11 +364,11 @@ export function OrdersPanel({
       </div>
 
       {visibleOrders.length === 0 ? (
-        <div className="surface p-6 text-center text-sm text-ink-muted">
+        <div className="rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 text-center text-sm text-[#68412D]">
           No {filter === "all" ? "" : `${filter} `}orders right now.
         </div>
       ) : (
-        <ul className="space-y-3">
+        <ul className="space-y-4">
           {visibleOrders.map((order) => (
             <OrderCard
               key={order.orderId}

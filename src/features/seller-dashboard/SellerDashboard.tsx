@@ -139,6 +139,11 @@ export function SellerDashboard() {
     return shop.orders.filter((order) => order.status === "pending").length;
   }, [shop]);
 
+  const activeDishCount = useMemo(() => {
+    if (!shop) return 0;
+    return shop.menu.items.filter((item) => !item.soldOut && item.stock > 0).length;
+  }, [shop]);
+
   function handleEnterFixturePreview() {
     const fixture = getFixtureSellerShop();
     setMode("fixture");
@@ -411,15 +416,18 @@ export function SellerDashboard() {
 
   if (mode === "loading") {
     return (
-      <main className="mx-auto w-full max-w-xl px-4 py-6">
-        <div className="surface space-y-4 p-5" aria-busy="true">
-          <div className="h-4 w-28 rounded bg-line" />
-          <div className="h-7 w-48 rounded bg-line" />
-          <div className="grid grid-cols-2 gap-2 pt-2">
-            <div className="h-11 rounded-control bg-line" />
-            <div className="h-11 rounded-control bg-line" />
+      <main className="mx-auto w-full max-w-xl px-4 py-6 sm:px-6">
+        <div
+          className="space-y-4 rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-6 shadow-[0_14px_38px_-18px_rgba(48,24,15,0.22)]"
+          aria-busy="true"
+        >
+          <div className="h-3.5 w-32 animate-pulse rounded-full bg-[#E8D5B9]" />
+          <div className="h-8 w-52 animate-pulse rounded-xl bg-[#E8D5B9]/70" />
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
+            <div className="h-12 animate-pulse rounded-2xl bg-[#E8D5B9]/60" />
+            <div className="h-12 animate-pulse rounded-2xl bg-[#E8D5B9]/60" />
           </div>
-          <div className="h-32 rounded-control bg-cream" />
+          <div className="h-36 animate-pulse rounded-2xl bg-[#FFF6E9]" />
         </div>
       </main>
     );
@@ -428,21 +436,21 @@ export function SellerDashboard() {
   if (mode === "unauthenticated") {
     return (
       <main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-10">
-        <section className="surface w-full p-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
-            DukaanLive Seller
+        <section className="w-full rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 shadow-[0_18px_48px_-20px_rgba(48,24,15,0.24)]">
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
+            DukaanLive · Kitchen Console
           </p>
-          <h1 className="mt-2 text-2xl font-semibold text-ink">
+          <h1 className="mt-2.5 font-serif text-2xl font-semibold tracking-tight text-[#30180F]">
             Sign in required
           </h1>
-          <p className="mt-2 text-sm text-ink-muted">
-            Sign in with your shop owner account to review menu changes and
-            manage incoming orders.
+          <p className="mt-2 text-sm leading-relaxed text-[#68412D]">
+            Sign in with your shop owner account to review daily menu updates
+            and manage incoming neighbour orders.
           </p>
-          <div className="mt-5 flex flex-wrap gap-3">
+          <div className="mt-6 flex flex-wrap gap-3">
             <Link
               href="/seller/sign-in"
-              className="inline-flex min-h-11 items-center justify-center rounded-control bg-brand px-5 py-2.5 text-sm font-semibold text-white no-underline hover:bg-brand-strong"
+              className="inline-flex min-h-12 items-center justify-center rounded-2xl bg-[#30180F] px-6 py-3 text-sm font-semibold text-[#FFF6E9] no-underline shadow-sm transition-colors hover:bg-[#68412D]"
             >
               Go to seller sign in
             </Link>
@@ -455,28 +463,31 @@ export function SellerDashboard() {
   if (mode === "error" || !shop) {
     return (
       <main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-10">
-        <section className="surface w-full p-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
-            DukaanLive Seller
+        <section className="w-full rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 shadow-[0_18px_48px_-20px_rgba(48,24,15,0.24)]">
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
+            DukaanLive · Kitchen Console
           </p>
-          <h1 className="mt-2 text-xl font-semibold text-ink">
-            Could not load seller dashboard
+          <h1 className="mt-2.5 font-serif text-2xl font-semibold tracking-tight text-[#30180F]">
+            Could not load dashboard
           </h1>
-          <p role="alert" className="mt-2 text-sm text-danger">
+          <p
+            role="alert"
+            className="mt-3 rounded-2xl border border-[#C47756]/40 bg-[#C47756]/12 px-4 py-3 text-sm font-medium text-[#30180F]"
+          >
             {loadError ?? "An unexpected error occurred."}
           </p>
-          <div className="mt-5 flex flex-wrap gap-2.5">
+          <div className="mt-6 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => void loadShop()}
-              className="min-h-11 rounded-control bg-brand px-4 py-2.5 text-sm font-semibold text-white"
+              className="min-h-12 rounded-2xl bg-[#30180F] px-5 py-2.5 text-sm font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D]"
             >
               Retry
             </button>
             <button
               type="button"
               onClick={handleEnterFixturePreview}
-              className="min-h-11 rounded-control border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink"
+              className="min-h-12 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-5 py-2.5 text-sm font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40"
             >
               Preview with fixtures
             </button>
@@ -487,102 +498,144 @@ export function SellerDashboard() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-xl px-4 pb-12 pt-4 sm:px-6 sm:pt-6">
-      <header className="surface p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
-              DukaanLive Seller
-            </p>
-            <h1 className="mt-1 truncate text-xl font-semibold text-ink">
-              {shop.menu.name}
-            </h1>
-            <p className="mt-0.5 text-xs text-ink-muted">
-              /{shop.menu.slug} · Rev {shop.menu.revision}
-            </p>
+    <main className="mx-auto w-full max-w-xl px-4 pb-16 pt-4 sm:px-6 sm:pt-7">
+      <header className="overflow-hidden rounded-3xl border border-[#68412D]/20 bg-[#30180F] text-[#FFF6E9] shadow-[0_20px_48px_-20px_rgba(48,24,15,0.48)]">
+        <div className="px-5 pb-5 pt-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span
+                  className="inline-block h-2 w-2 rounded-full bg-[#C58B45]"
+                  aria-hidden="true"
+                />
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
+                  DukaanLive Kitchen
+                </p>
+              </div>
+              <h1 className="mt-1.5 truncate font-serif text-2xl font-semibold tracking-tight text-[#FFF6E9]">
+                {shop.menu.name}
+              </h1>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#E8D5B9]">
+                <span className="font-mono text-[11px] opacity-90">
+                  /{shop.menu.slug}
+                </span>
+                <span aria-hidden="true" className="text-[#C58B45]">
+                  •
+                </span>
+                <span className="rounded-full border border-[#C58B45]/40 bg-[#68412D]/50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FFF6E9]">
+                  Rev {shop.menu.revision}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void loadShop({ isRefresh: true })}
+                disabled={refreshing}
+                className="min-h-10 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3.5 py-1.5 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] active:scale-[0.98] disabled:opacity-50"
+              >
+                {refreshing ? "Syncing…" : "Refresh"}
+              </button>
+              <form action={signOutAction}>
+                <button
+                  type="submit"
+                  className="min-h-10 rounded-xl border border-[#E8D5B9]/20 bg-transparent px-3 py-1.5 text-xs font-medium text-[#E8D5B9] transition-colors hover:border-[#E8D5B9]/40 hover:text-[#FFF6E9]"
+                >
+                  Sign out
+                </button>
+              </form>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void loadShop({ isRefresh: true })}
-              disabled={refreshing}
-              className="min-h-10 rounded-control border border-line bg-cream px-3 py-1.5 text-xs font-semibold text-ink hover:bg-brand-soft/40 disabled:opacity-50"
-            >
-              {refreshing ? "Syncing…" : "Refresh"}
-            </button>
-            <form action={signOutAction}>
-              <button
-                type="submit"
-                className="min-h-10 rounded-control border border-line bg-card px-3 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink"
-              >
-                Sign out
-              </button>
-            </form>
+          <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl border border-[#E8D5B9]/15 bg-[#68412D]/35 p-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B9]/80">
+                Available
+              </p>
+              <p className="mt-0.5 text-base font-semibold tabular-nums text-[#FFF6E9]">
+                {activeDishCount}/{shop.menu.items.length}
+              </p>
+            </div>
+            <div className="border-x border-[#E8D5B9]/15 px-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B9]/80">
+                Pending
+              </p>
+              <p className="mt-0.5 text-base font-semibold tabular-nums text-[#C58B45]">
+                {pendingOrderCount}
+              </p>
+            </div>
+            <div className="pl-2">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B9]/80">
+                Orders
+              </p>
+              <p className="mt-0.5 text-base font-semibold tabular-nums text-[#FFF6E9]">
+                {shop.orders.length}
+              </p>
+            </div>
           </div>
         </div>
 
         {mode === "fixture" ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control bg-warning-soft px-3 py-2 text-xs text-warning">
-            <span>
-              <strong>Fixture mode:</strong> Backend endpoints or credentials
-              are not connected yet. Changes stay in this browser session.
-            </span>
+          <div className="border-t border-[#E8D5B9]/15 bg-[#68412D]/60 px-5 py-2.5 text-xs text-[#E8D5B9]">
+            <span className="font-semibold text-[#C58B45]">Fixture mode:</span>{" "}
+            Backend endpoints or credentials are not connected yet. Edits stay
+            in this browser session.
           </div>
         ) : null}
-
-        {loadError ? (
-          <p
-            role="alert"
-            className="mt-3 rounded-control bg-danger-soft px-3 py-2 text-xs font-medium text-danger"
-          >
-            {loadError}
-          </p>
-        ) : null}
-
-        <nav
-          aria-label="Dashboard sections"
-          className="mt-4 grid grid-cols-2 gap-1.5 rounded-control border border-line bg-cream p-1"
-        >
-          <button
-            type="button"
-            aria-current={activeTab === "menu" ? "page" : undefined}
-            onClick={() => setActiveTab("menu")}
-            className={`flex min-h-11 items-center justify-center gap-2 rounded-[0.45rem] px-3 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "menu"
-                ? "bg-card text-ink shadow-xs"
-                : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            <span>Menu</span>
-            {evaluation.changedItems.length > 0 ? (
-              <span className="rounded-full bg-brand px-2 py-0.5 text-xs font-semibold text-white">
-                {evaluation.changedItems.length}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "orders" ? "page" : undefined}
-            onClick={() => setActiveTab("orders")}
-            className={`flex min-h-11 items-center justify-center gap-2 rounded-[0.45rem] px-3 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "orders"
-                ? "bg-card text-ink shadow-xs"
-                : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            <span>Orders</span>
-            {pendingOrderCount > 0 ? (
-              <span className="rounded-full bg-warning px-2 py-0.5 text-xs font-semibold text-white">
-                {pendingOrderCount}
-              </span>
-            ) : null}
-          </button>
-        </nav>
       </header>
 
-      <div className="mt-4">
+      {loadError ? (
+        <p
+          role="alert"
+          className="mt-3 rounded-2xl border border-[#C47756]/50 bg-[#C47756]/15 px-4 py-3 text-xs font-medium text-[#30180F]"
+        >
+          {loadError}
+        </p>
+      ) : null}
+
+      <nav
+        aria-label="Dashboard sections"
+        className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#E8D5B9] bg-[#E8D5B9]/55 p-1.5 shadow-xs"
+      >
+        <button
+          type="button"
+          aria-current={activeTab === "menu" ? "page" : undefined}
+          onClick={() => setActiveTab("menu")}
+          className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
+            activeTab === "menu"
+              ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
+              : "text-[#68412D] hover:text-[#30180F]"
+          }`}
+        >
+          <span>Menu</span>
+          {evaluation.changedItems.length > 0 ? (
+            <span className="rounded-full bg-[#C58B45] px-2 py-0.5 text-xs font-semibold tabular-nums text-[#30180F]">
+              {evaluation.changedItems.length}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === "orders" ? "page" : undefined}
+          onClick={() => setActiveTab("orders")}
+          className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
+            activeTab === "orders"
+              ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
+              : "text-[#68412D] hover:text-[#30180F]"
+          }`}
+        >
+          <span>Orders</span>
+          {pendingOrderCount > 0 ? (
+            <span className="rounded-full bg-[#C47756] px-2 py-0.5 text-xs font-semibold tabular-nums text-[#FFF6E9]">
+              {pendingOrderCount}
+            </span>
+          ) : null}
+        </button>
+      </nav>
+
+      <div className="mt-5">
         {activeTab === "menu" ? (
           <MenuReviewPanel
             menu={shop.menu}

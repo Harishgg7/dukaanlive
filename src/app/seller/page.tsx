@@ -9,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function SellerPage() {
-  return <SellerDashboard />;
+  return (
+    <div className="min-h-dvh bg-[#FFF6E9] text-[#30180F] antialiased selection:bg-[#C58B45]/25 selection:text-[#30180F]">
+      <SellerDashboard />
+    </div>
+  );
 }

@@ -35,6 +35,27 @@ export type MenuReviewPanelProps = {
   onRefresh: () => void;
 };
 
+function DishMonogram({ name, soldOut }: { name: string; soldOut: boolean }) {
+  const initial = name.trim().charAt(0).toUpperCase() || "D";
+  return (
+    <div
+      aria-hidden="true"
+      className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition-colors ${
+        soldOut
+          ? "border-[#C47756]/40 bg-[#C47756]/12 text-[#68412D]"
+          : "border-[#E8D5B9] bg-gradient-to-br from-[#FFF6E9] to-[#E8D5B9]/70 text-[#30180F]"
+      }`}
+    >
+      <span className="font-serif text-lg font-semibold">{initial}</span>
+      <span
+        className={`absolute -bottom-1 -right-1 h-3 w-3 rounded-full border-2 border-[#FFFDF9] ${
+          soldOut ? "bg-[#C47756]" : "bg-[#C58B45]"
+        }`}
+      />
+    </div>
+  );
+}
+
 function MenuItemEditorCard({
   item,
   draft,
@@ -73,63 +94,81 @@ function MenuItemEditorCard({
 
   return (
     <li
-      className={`surface p-4 transition-colors ${
-        hasChanges ? "border-brand/60 ring-1 ring-brand/20" : ""
+      className={`rounded-3xl border bg-[#FFFDF9] p-5 shadow-[0_10px_28px_-18px_rgba(48,24,15,0.22)] transition-all ${
+        hasChanges
+          ? "border-[#C58B45] ring-2 ring-[#C58B45]/20"
+          : "border-[#E8D5B9]"
       }`}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-semibold text-ink">{item.name}</h3>
-            {hasChanges ? (
-              <span className="rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-strong">
-                Draft edit
-              </span>
+        <div className="flex min-w-0 items-start gap-3.5">
+          <DishMonogram name={item.name} soldOut={item.soldOut} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-serif text-lg font-semibold tracking-tight text-[#30180F]">
+                {item.name}
+              </h3>
+              {hasChanges ? (
+                <span className="rounded-full bg-[#C58B45]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#30180F]">
+                  Draft edit
+                </span>
+              ) : null}
+            </div>
+            {item.description ? (
+              <p className="mt-1 text-sm leading-relaxed text-[#68412D]">
+                {item.description}
+              </p>
             ) : null}
           </div>
-          {item.description ? (
-            <p className="mt-1 text-sm text-ink-muted">{item.description}</p>
-          ) : null}
         </div>
 
         <span
-          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+          className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
             item.soldOut
-              ? "bg-danger-soft text-danger"
-              : "bg-success-soft text-success"
+              ? "border-[#C47756]/40 bg-[#C47756]/15 text-[#30180F]"
+              : "border-[#C58B45]/45 bg-[#C58B45]/18 text-[#30180F]"
           }`}
         >
           {item.soldOut ? "Sold out" : "Published"}
         </span>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control bg-cream px-3 py-2 text-xs text-ink-muted">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8D5B9]/80 bg-[#FFF6E9] px-3.5 py-2.5 text-xs text-[#68412D]">
         <span>
-          Current price:{" "}
-          <strong className="font-semibold text-ink">
+          Live price{" "}
+          <strong className="ml-1 font-semibold tabular-nums text-[#30180F]">
             {formatPaise(item.pricePaise)}
           </strong>
         </span>
+        <span className="h-3 w-px bg-[#E8D5B9]" aria-hidden="true" />
         <span>
-          Current stock:{" "}
-          <strong className="font-semibold text-ink">{item.stock}</strong>
+          Live portions{" "}
+          <strong className="ml-1 font-semibold tabular-nums text-[#30180F]">
+            {item.stock}
+          </strong>
         </span>
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor={priceId} className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            <label
+              htmlFor={priceId}
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
               Price (₹)
             </label>
             {priceChanged ? (
-              <span className="text-xs font-semibold text-brand-strong">
+              <span className="text-[11px] font-semibold text-[#C58B45]">
                 {draft.hasProposalPrice ? "From draft" : "Edited"}
               </span>
             ) : null}
           </div>
-          <div className="mt-1.5 flex items-center rounded-control border border-line bg-cream focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/25">
-            <span className="pl-3 text-sm font-semibold text-ink-muted" aria-hidden="true">
+          <div className="mt-1.5 flex items-center rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] transition-colors focus-within:border-[#C58B45] focus-within:ring-2 focus-within:ring-[#C58B45]/25">
+            <span
+              className="pl-3.5 text-sm font-semibold text-[#68412D]"
+              aria-hidden="true"
+            >
               ₹
             </span>
             <input
@@ -145,26 +184,31 @@ function MenuItemEditorCard({
                 })
               }
               aria-invalid={Boolean(priceError)}
-              className="min-h-11 w-full bg-transparent px-2 py-2 text-sm font-semibold text-ink focus:outline-none disabled:opacity-60"
+              className="min-h-12 w-full bg-transparent px-2 py-2 text-sm font-semibold tabular-nums text-[#30180F] focus:outline-none disabled:opacity-60"
             />
             {parsedPrice !== null ? (
-              <span className="pr-3 text-xs text-ink-muted">
+              <span className="pr-3.5 text-xs font-medium tabular-nums text-[#68412D]">
                 {formatPaise(parsedPrice)}
               </span>
             ) : null}
           </div>
           {priceError ? (
-            <p className="mt-1 text-xs font-medium text-danger">{priceError}</p>
+            <p className="mt-1.5 text-xs font-medium text-[#C47756]">
+              {priceError}
+            </p>
           ) : null}
         </div>
 
         <div>
           <div className="flex items-center justify-between gap-2">
-            <label htmlFor={stockId} className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-              Stock
+            <label
+              htmlFor={stockId}
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
+              Portions / Stock
             </label>
             {stockChanged ? (
-              <span className="text-xs font-semibold text-brand-strong">
+              <span className="text-[11px] font-semibold text-[#C58B45]">
                 {draft.hasProposalStock ? "From draft" : "Edited"}
               </span>
             ) : null}
@@ -175,7 +219,7 @@ function MenuItemEditorCard({
               disabled={disabled || (parsedStock ?? item.stock) <= 0}
               onClick={() => stepStock(-1)}
               aria-label={`Decrease ${item.name} stock`}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-line bg-cream text-lg font-semibold text-ink hover:bg-brand-soft/40 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-12 min-w-12 items-center justify-center rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] text-lg font-semibold text-[#30180F] transition-all hover:bg-[#E8D5B9]/60 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
             >
               −
             </button>
@@ -192,37 +236,43 @@ function MenuItemEditorCard({
                 })
               }
               aria-invalid={Boolean(stockError)}
-              className="min-h-11 w-full rounded-control border border-line bg-cream px-3 py-2 text-center text-sm font-semibold text-ink disabled:opacity-60"
+              className="min-h-12 w-full rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-3 py-2 text-center text-sm font-semibold tabular-nums text-[#30180F] focus:border-[#C58B45] focus:outline-none focus:ring-2 focus:ring-[#C58B45]/25 disabled:opacity-60"
             />
             <button
               type="button"
               disabled={disabled || (parsedStock ?? item.stock) >= MAX_STOCK}
               onClick={() => stepStock(1)}
               aria-label={`Increase ${item.name} stock`}
-              className="flex min-h-11 min-w-11 items-center justify-center rounded-control border border-line bg-cream text-lg font-semibold text-ink hover:bg-brand-soft/40 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-12 min-w-12 items-center justify-center rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] text-lg font-semibold text-[#30180F] transition-all hover:bg-[#E8D5B9]/60 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
             >
               +
             </button>
           </div>
           {stockError ? (
-            <p className="mt-1 text-xs font-medium text-danger">{stockError}</p>
+            <p className="mt-1.5 text-xs font-medium text-[#C47756]">
+              {stockError}
+            </p>
           ) : null}
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E8D5B9]/70 pt-3.5">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
             Availability
           </span>
           {soldOutChanged ? (
-            <span className="text-xs font-semibold text-brand-strong">
+            <span className="text-[11px] font-semibold text-[#C58B45]">
               {draft.hasProposalSoldOut ? "From draft" : "Edited"}
             </span>
           ) : null}
         </div>
 
-        <div className="inline-flex rounded-control border border-line bg-cream p-0.5" role="group" aria-label={`${item.name} availability`}>
+        <div
+          className="inline-flex rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-1"
+          role="group"
+          aria-label={`${item.name} availability`}
+        >
           <button
             type="button"
             disabled={disabled}
@@ -230,10 +280,10 @@ function MenuItemEditorCard({
             onClick={() =>
               onUpdate({ soldOut: false, hasProposalSoldOut: false })
             }
-            className={`min-h-10 rounded-[0.45rem] px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               !draft.soldOut
-                ? "bg-success text-white shadow-xs"
-                : "text-ink-muted hover:text-ink"
+                ? "bg-[#30180F] text-[#FFF6E9] shadow-xs"
+                : "text-[#68412D] hover:text-[#30180F]"
             }`}
           >
             Available
@@ -245,10 +295,10 @@ function MenuItemEditorCard({
             onClick={() =>
               onUpdate({ soldOut: true, hasProposalSoldOut: false })
             }
-            className={`min-h-10 rounded-[0.45rem] px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-10 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-all ${
               draft.soldOut
-                ? "bg-danger text-white shadow-xs"
-                : "text-ink-muted hover:text-ink"
+                ? "bg-[#C47756] text-[#FFF6E9] shadow-xs"
+                : "text-[#68412D] hover:text-[#30180F]"
             }`}
           >
             Sold out
@@ -262,7 +312,7 @@ function MenuItemEditorCard({
             type="button"
             disabled={disabled}
             onClick={onReset}
-            className="text-xs font-semibold text-ink-muted underline hover:text-ink disabled:opacity-50"
+            className="text-xs font-semibold text-[#68412D] underline decoration-[#C58B45]/60 underline-offset-4 hover:text-[#30180F] disabled:opacity-50"
           >
             Reset {item.name}
           </button>
@@ -300,20 +350,24 @@ export function MenuReviewPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {conflict ? (
         <div
           role="alert"
-          className="surface border-warning/50 bg-warning-soft p-4"
+          className="rounded-3xl border border-[#C47756] bg-[#C47756]/12 p-5 shadow-xs"
         >
-          <p className="text-sm font-semibold text-ink">{conflict.title}</p>
-          <p className="mt-1 text-sm text-ink-muted">{conflict.message}</p>
-          <div className="mt-3">
+          <p className="font-serif text-base font-semibold text-[#30180F]">
+            {conflict.title}
+          </p>
+          <p className="mt-1 text-sm leading-relaxed text-[#68412D]">
+            {conflict.message}
+          </p>
+          <div className="mt-3.5">
             <button
               type="button"
               onClick={onRefresh}
               disabled={refreshing}
-              className="min-h-10 rounded-control bg-brand px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+              className="min-h-11 rounded-2xl bg-[#30180F] px-4 py-2 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] disabled:opacity-60"
             >
               {refreshing ? "Refreshing…" : "Refresh menu"}
             </button>
@@ -324,7 +378,7 @@ export function MenuReviewPanel({
       {publishSuccess ? (
         <p
           aria-live="polite"
-          className="rounded-control border border-success/30 bg-success-soft px-4 py-3 text-sm font-medium text-success"
+          className="rounded-2xl border border-[#C58B45]/60 bg-[#C58B45]/18 px-4 py-3 text-sm font-medium text-[#30180F]"
         >
           {publishSuccess}
         </p>
@@ -333,7 +387,7 @@ export function MenuReviewPanel({
       {proposalNotice ? (
         <p
           aria-live="polite"
-          className="rounded-control border border-brand/30 bg-brand-soft/60 px-4 py-3 text-sm font-medium text-brand-strong"
+          className="rounded-2xl border border-[#E8D5B9] bg-[#E8D5B9]/55 px-4 py-3 text-sm font-medium text-[#30180F]"
         >
           {proposalNotice}
         </p>
@@ -342,36 +396,44 @@ export function MenuReviewPanel({
       {publishError ? (
         <div
           role="alert"
-          className="rounded-control border border-danger/30 bg-danger-soft px-4 py-3 text-sm text-danger"
+          className="rounded-2xl border border-[#C47756]/60 bg-[#C47756]/14 px-4 py-3 text-sm text-[#30180F]"
         >
           <p className="font-medium">{publishError}</p>
         </div>
       ) : null}
 
-      <MenuInput shopSlug={menu.slug} onProposal={onProposal} />
+      <div className="rounded-3xl border border-[#E8D5B9] bg-[#E8D5B9]/30 p-1.5">
+        <MenuInput shopSlug={menu.slug} onProposal={onProposal} />
+      </div>
 
       {isFixtureMode ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-card px-4 py-2.5 text-xs text-ink-muted">
-          <span>Want to preview an AI draft without Adaption credentials?</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8D5B9] bg-[#FFFDF9] px-4 py-3 text-xs text-[#68412D]">
+          <span>Preview an AI draft without Adaption credentials</span>
           <button
             type="button"
             onClick={loadFixtureDraft}
-            className="font-semibold text-brand-strong underline"
+            className="font-semibold text-[#30180F] underline decoration-[#C58B45] decoration-2 underline-offset-4 hover:text-[#68412D]"
           >
             Load sample draft
           </button>
         </div>
       ) : null}
 
-      <section aria-labelledby={headingId} className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section aria-labelledby={headingId} className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
-            <h2 id={headingId} className="text-lg font-semibold text-ink">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C58B45]">
+              Daily Tiffin Board
+            </p>
+            <h2
+              id={headingId}
+              className="mt-0.5 font-serif text-xl font-semibold tracking-tight text-[#30180F]"
+            >
               Published menu
             </h2>
-            <p className="text-xs text-ink-muted">
-              {menu.items.length} {menu.items.length === 1 ? "item" : "items"} · Revision{" "}
-              {menu.revision}
+            <p className="text-xs text-[#68412D]">
+              {menu.items.length} {menu.items.length === 1 ? "dish" : "dishes"} ·
+              Revision {menu.revision}
             </p>
           </div>
 
@@ -380,7 +442,7 @@ export function MenuReviewPanel({
               type="button"
               onClick={onDiscardAllDrafts}
               disabled={publishing}
-              className="min-h-10 rounded-control border border-line bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:bg-cream disabled:opacity-50"
+              className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
             >
               Discard draft
             </button>
@@ -388,25 +450,33 @@ export function MenuReviewPanel({
         </div>
 
         {hasDraftChanges ? (
-          <div className="surface border-brand/40 bg-brand-soft/35 p-4">
+          <div className="rounded-3xl border border-[#C58B45] bg-gradient-to-br from-[#FFFDF9] via-[#FFF6E9] to-[#E8D5B9]/65 p-5 shadow-[0_14px_34px_-18px_rgba(48,24,15,0.28)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">
-                Ready to publish ({evaluation.changedItems.length}{" "}
-                {evaluation.changedItems.length === 1 ? "item" : "items"})
-              </h3>
-              <span className="text-xs font-medium text-ink-muted">
+              <div className="flex items-center gap-2">
+                <span
+                  className="inline-block h-2.5 w-2.5 rounded-full bg-[#C58B45]"
+                  aria-hidden="true"
+                />
+                <h3 className="font-serif text-base font-semibold text-[#30180F]">
+                  Ready to publish ({evaluation.changedItems.length}{" "}
+                  {evaluation.changedItems.length === 1 ? "dish" : "dishes"})
+                </h3>
+              </div>
+              <span className="rounded-full border border-[#E8D5B9] bg-[#FFFDF9] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#68412D]">
                 Targets rev {menu.revision}
               </span>
             </div>
 
-            <ul className="mt-2.5 space-y-1.5 text-sm">
+            <ul className="mt-3 space-y-2 text-sm">
               {evaluation.changedItems.map((entry) => (
                 <li
                   key={entry.itemId}
-                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 rounded-control bg-card/80 px-3 py-2"
+                  className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-2xl border border-[#E8D5B9]/80 bg-[#FFFDF9]/90 px-3.5 py-2.5"
                 >
-                  <span className="font-semibold text-ink">{entry.itemName}</span>
-                  <span className="text-xs text-ink-muted">
+                  <span className="font-serif font-semibold text-[#30180F]">
+                    {entry.itemName}
+                  </span>
+                  <span className="text-xs font-medium tabular-nums text-[#68412D]">
                     {entry.details.join(" · ")}
                   </span>
                 </li>
@@ -414,17 +484,21 @@ export function MenuReviewPanel({
             </ul>
 
             {evaluation.tooManyChanges ? (
-              <p role="alert" className="mt-3 text-xs font-medium text-danger">
-                You can publish at most {MAX_PROPOSAL_CHANGES} item changes at once.
+              <p
+                role="alert"
+                className="mt-3 text-xs font-semibold text-[#C47756]"
+              >
+                You can publish at most {MAX_PROPOSAL_CHANGES} item changes at
+                once.
               </p>
             ) : null}
 
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-end">
               <button
                 type="button"
                 onClick={onDiscardAllDrafts}
                 disabled={publishing}
-                className="min-h-11 rounded-control border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink disabled:opacity-50"
+                className="min-h-12 rounded-2xl border border-[#E8D5B9] bg-[#FFFDF9] px-4 py-2.5 text-sm font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
               >
                 Cancel edits
               </button>
@@ -432,12 +506,14 @@ export function MenuReviewPanel({
                 type="button"
                 onClick={onPublish}
                 disabled={!canPublish}
-                className="min-h-11 rounded-control bg-brand px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-brand-strong disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-12 rounded-2xl bg-[#30180F] px-6 py-2.5 text-sm font-semibold text-[#FFF6E9] shadow-sm transition-all hover:bg-[#68412D] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {publishing
                   ? "Publishing…"
                   : `Publish ${evaluation.changedItems.length} ${
-                      evaluation.changedItems.length === 1 ? "change" : "changes"
+                      evaluation.changedItems.length === 1
+                        ? "change"
+                        : "changes"
                     }`}
               </button>
             </div>
@@ -445,11 +521,11 @@ export function MenuReviewPanel({
         ) : null}
 
         {menu.items.length === 0 ? (
-          <div className="surface p-6 text-center text-sm text-ink-muted">
+          <div className="rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 text-center text-sm text-[#68412D]">
             No menu items are published for this shop yet.
           </div>
         ) : (
-          <ul className="space-y-3">
+          <ul className="space-y-4">
             {menu.items.map((item) => {
               const draft = drafts[item.id] ?? {
                 priceInput: String(item.pricePaise / 100),
