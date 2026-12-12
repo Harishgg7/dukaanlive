@@ -1,0 +1,848 @@
+"use client";
+
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactElement,
+} from "react";
+
+import type { PaymentMethod } from "@/lib/contracts";
+import { formatPaise } from "@/lib/money";
+import { MAX_BUYER_NAME, MAX_FLAT_NUMBER } from "@/lib/validation";
+
+import { CheckoutSkeleton } from "./CheckoutSkeleton";
+import type {
+  CheckoutFieldErrors,
+  CheckoutProps,
+  CheckoutReceiptSnapshot,
+  CheckoutSubmissionError,
+} from "./checkoutTypes";
+import {
+  buildCartSummary,
+  buildOrderSignature,
+  buildValidatedOrderRequest,
+  extractApiErrorCode,
+  formatShopTitle,
+  generateIdempotencyKey,
+  mapCheckoutApiError,
+  mapNetworkError,
+  parseOrderReceipt,
+  validateCheckoutFields,
+} from "./checkoutUtils";
+import { DishArtwork } from "./DishArtwork";
+import { OrderReceiptView } from "./OrderReceiptView";
+
+/**
+ * Buyer Checkout feature for DukaanLive.
+ *
+ * Collects buyer name, delivery flat number, and payment method (`upi` | `cod`),
+ * submits idempotently to `POST /api/shops/[shopSlug]/orders`, preserves state on
+ * errors, and keeps the authoritative saved-order receipt visible until buyer
+ * acknowledgement (`onComplete`).
+ */
+export function Checkout({
+  shopSlug,
+  items,
+  cart,
+  onBack,
+  onComplete,
+}: CheckoutProps): ReactElement {
+  const [buyerName, setBuyerName] = useState("");
+  const [flatNumber, setFlatNumber] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
+
+  const [touched, setTouched] = useState<{
+    buyerName: boolean;
+    flatNumber: boolean;
+    paymentMethod: boolean;
+  }>({
+    buyerName: false,
+    flatNumber: false,
+    paymentMethod: false,
+  });
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] =
+    useState<CheckoutSubmissionError | null>(null);
+  const [receiptSnapshot, setReceiptSnapshot] =
+    useState<CheckoutReceiptSnapshot | null>(null);
+
+  const inFlightRef = useRef(false);
+  const idempotencyRecordRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
+
+  const buyerNameInputRef = useRef<HTMLInputElement>(null);
+  const flatNumberInputRef = useRef<HTMLInputElement>(null);
+  const upiRadioRef = useRef<HTMLInputElement>(null);
+
+  const headingId = useId();
+  const buyerNameId = useId();
+  const buyerNameErrorId = useId();
+  const flatNumberId = useId();
+  const flatNumberErrorId = useId();
+  const paymentLegendId = useId();
+  const paymentErrorId = useId();
+
+  const summary = useMemo(() => buildCartSummary(items, cart), [items, cart]);
+  const shopName = useMemo(() => formatShopTitle(shopSlug), [shopSlug]);
+
+  const validation = useMemo(
+    () =>
+      validateCheckoutFields({
+        shopSlug,
+        buyerName,
+        flatNumber,
+        paymentMethod,
+        summary,
+      }),
+    [shopSlug, buyerName, flatNumber, paymentMethod, summary],
+  );
+
+  const visibleErrors: CheckoutFieldErrors = useMemo(() => {
+    const next: CheckoutFieldErrors = {};
+    if (validation.errors.cart) {
+      next.cart = validation.errors.cart;
+    }
+    if ((submitAttempted || touched.buyerName) && validation.errors.buyerName) {
+      next.buyerName = validation.errors.buyerName;
+    }
+    if ((submitAttempted || touched.flatNumber) && validation.errors.flatNumber) {
+      next.flatNumber = validation.errors.flatNumber;
+    }
+    if (
+      (submitAttempted || touched.paymentMethod) &&
+      validation.errors.paymentMethod
+    ) {
+      next.paymentMethod = validation.errors.paymentMethod;
+    }
+    return next;
+  }, [submitAttempted, touched, validation.errors]);
+
+  if (receiptSnapshot) {
+    return (
+      <OrderReceiptView
+        shopSlug={shopSlug}
+        snapshot={receiptSnapshot}
+        onAcknowledge={onComplete}
+      />
+    );
+  }
+
+  function focusFirstInvalidField(errors: CheckoutFieldErrors) {
+    if (errors.buyerName) {
+      buyerNameInputRef.current?.focus();
+      return;
+    }
+    if (errors.flatNumber) {
+      flatNumberInputRef.current?.focus();
+      return;
+    }
+    if (errors.paymentMethod) {
+      upiRadioRef.current?.focus();
+    }
+  }
+
+  async function submitOrder() {
+    if (inFlightRef.current) return;
+
+    setSubmitAttempted(true);
+    setTouched({ buyerName: true, flatNumber: true, paymentMethod: true });
+
+    if (!validation.valid) {
+      focusFirstInvalidField(validation.errors);
+      return;
+    }
+
+    const signature = buildOrderSignature({
+      shopSlug,
+      items: summary.normalizedCart,
+      buyerName,
+      flatNumber,
+      paymentMethod,
+    });
+
+    const idempotencyKey =
+      idempotencyRecordRef.current &&
+      idempotencyRecordRef.current.signature === signature
+        ? idempotencyRecordRef.current.key
+        : generateIdempotencyKey();
+
+    idempotencyRecordRef.current = { signature, key: idempotencyKey };
+
+    const validatedPayload = buildValidatedOrderRequest({
+      idempotencyKey,
+      items: summary.normalizedCart,
+      buyerName,
+      flatNumber,
+      paymentMethod,
+    });
+
+    if (!validatedPayload.ok) {
+      setSubmissionError(mapCheckoutApiError(400, validatedPayload.error));
+      return;
+    }
+
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    setSubmissionError(null);
+
+    try {
+      const response = await fetch(
+        `/api/shops/${encodeURIComponent(shopSlug)}/orders`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(validatedPayload.value),
+        },
+      );
+
+      const payload: unknown = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const mapped = mapCheckoutApiError(
+          response.status,
+          extractApiErrorCode(payload),
+        );
+        if (mapped.shouldRotateKey) {
+          idempotencyRecordRef.current = null;
+        }
+        setSubmissionError(mapped);
+        return;
+      }
+
+      const receipt = parseOrderReceipt(payload);
+      if (!receipt) {
+        setSubmissionError(
+          mapCheckoutApiError(response.status, "invalid_receipt"),
+        );
+        return;
+      }
+
+      setReceiptSnapshot({
+        receipt,
+        buyerName: validatedPayload.value.buyerName,
+        flatNumber: validatedPayload.value.flatNumber,
+        paymentMethod: validatedPayload.value.paymentMethod,
+        estimatedSubtotalPaise: summary.estimatedSubtotalPaise,
+      });
+    } catch {
+      setSubmissionError(mapNetworkError());
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitOrder();
+  }
+
+  // Empty cart state
+  if (summary.lines.length === 0) {
+    return (
+      <section
+        aria-labelledby={headingId}
+        className="min-h-[100dvh] bg-gradient-to-b from-[#fbf7f0] via-[#f8f2e7] to-[#f2e9d9] px-4 py-10 text-ink sm:px-6"
+      >
+        <div className="mx-auto max-w-xl">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-2 rounded-full border border-line bg-card px-4 py-2 text-sm font-medium text-ink shadow-sm transition hover:border-[#12402b]/40 hover:text-[#12402b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+          >
+            <span aria-hidden="true">←</span>
+            Back to {shopName || "menu"}
+          </button>
+
+          <div className="mt-8 rounded-[1.5rem] border border-line bg-card p-8 text-center shadow-[0_14px_40px_rgba(36,29,22,0.06)] sm:p-10">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#dce6df] bg-[#eef5f0] text-[#12402b]">
+              <svg
+                className="h-8 w-8"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                aria-hidden="true"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M6 8h12l-1 11a2 2 0 0 1-2 1.8H9A2 2 0 0 1 7 19L6 8zm3-2a3 3 0 0 1 6 0v2H9V6z"
+                />
+              </svg>
+            </div>
+            <h1
+              id={headingId}
+              className="mt-5 font-serif text-2xl font-semibold tracking-tight text-ink"
+            >
+              Your tiffin basket is empty
+            </h1>
+            <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-ink-muted">
+              Add freshly cooked dishes from {shopName || "the shop"} to review your bill and place an order.
+            </p>
+            <button
+              type="button"
+              onClick={onBack}
+              className="mt-6 inline-flex items-center justify-center rounded-xl bg-[#12402b] px-6 py-3 text-sm font-semibold text-[#fbf7f0] shadow-[0_6px_18px_rgba(18,64,43,0.22)] transition hover:bg-[#0c2e1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b] focus-visible:ring-offset-2"
+            >
+              Browse menu
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const estimatedTotalFormatted = formatPaise(summary.estimatedSubtotalPaise);
+  const canPlaceOrder = !isSubmitting && !summary.cartBlockingReason;
+  const ctaText = isSubmitting
+    ? "Placing order…"
+    : submissionError
+      ? `Retry order · ${estimatedTotalFormatted}`
+      : `Place order · ${estimatedTotalFormatted}`;
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="min-h-[100dvh] bg-gradient-to-b from-[#fbf7f0] via-[#f8f2e7] to-[#f2e9d9] pb-32 text-ink lg:pb-14"
+    >
+      <div className="mx-auto max-w-5xl px-4 pt-5 sm:px-6 sm:pt-8">
+        {/* Top bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-6">
+          <button
+            type="button"
+            onClick={onBack}
+            disabled={isSubmitting}
+            data-testid="checkout-back-button"
+            className="inline-flex items-center gap-2 rounded-full border border-line bg-card/90 px-4 py-2 text-sm font-medium text-ink shadow-sm transition hover:border-[#12402b]/40 hover:text-[#12402b] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+          >
+            <span aria-hidden="true">←</span>
+            Back to menu
+          </button>
+
+          <div className="flex items-center gap-2 rounded-full border border-[#d6e3da] bg-[#eef5f0] px-3.5 py-1.5 text-xs font-semibold text-[#12402b]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#12402b]" aria-hidden="true" />
+            Step 1 of 2 · Details &amp; payment
+          </div>
+        </header>
+
+        {/* Page Title */}
+        <div className="mb-7 max-w-2xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#12402b]">
+            {shopName || shopSlug}
+          </p>
+          <h1
+            id={headingId}
+            className="mt-1.5 font-serif text-3xl font-semibold tracking-tight text-ink sm:text-4xl"
+          >
+            Complete your tiffin order
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+            Review your items, enter your flat details, and choose how you&apos;d like to pay.
+            Your order is saved first—you&apos;ll send the WhatsApp bill manually on the next screen.
+          </p>
+        </div>
+
+        <form noValidate onSubmit={handleFormSubmit}>
+          <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-start lg:gap-8">
+            {/* Left column: Form, Payment, Errors */}
+            <div className="space-y-6">
+              {/* Cart blocking banner if menu stock changed or item unavailable */}
+              {visibleErrors.cart ? (
+                <div
+                  role="alert"
+                  className="rounded-[1.25rem] border border-[#eabfb9] bg-danger-soft p-4 text-danger shadow-sm"
+                >
+                  <p className="text-sm font-semibold">Basket needs an update</p>
+                  <p className="mt-1 text-sm">{visibleErrors.cart}</p>
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    disabled={isSubmitting}
+                    className="mt-3 inline-flex items-center rounded-lg bg-danger px-3.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                  >
+                    Return to menu
+                  </button>
+                </div>
+              ) : null}
+
+              {/* Delivery Details Card */}
+              <div className="rounded-[1.35rem] border border-line bg-card p-5 shadow-[0_8px_28px_rgba(36,29,22,0.05)] sm:p-6">
+                <div className="border-b border-line pb-4">
+                  <h2 className="font-serif text-xl font-semibold text-ink">
+                    Delivery details
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Shared only with {shopName || "the kitchen"} so your meal reaches the right door.
+                  </p>
+                </div>
+
+                <div className="mt-5 grid gap-5 sm:grid-cols-2">
+                  {/* Buyer Name */}
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label
+                        htmlFor={buyerNameId}
+                        className="text-sm font-semibold text-ink"
+                      >
+                        Your name
+                      </label>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {buyerName.trim().length}/{MAX_BUYER_NAME}
+                      </span>
+                    </div>
+                    <input
+                      ref={buyerNameInputRef}
+                      id={buyerNameId}
+                      name="buyerName"
+                      type="text"
+                      autoComplete="name"
+                      required
+                      disabled={isSubmitting}
+                      maxLength={MAX_BUYER_NAME}
+                      value={buyerName}
+                      onChange={(event) => {
+                        setBuyerName(event.target.value);
+                        if (submissionError) setSubmissionError(null);
+                      }}
+                      onBlur={() =>
+                        setTouched((prev) => ({ ...prev, buyerName: true }))
+                      }
+                      aria-invalid={Boolean(visibleErrors.buyerName)}
+                      aria-describedby={
+                        visibleErrors.buyerName ? buyerNameErrorId : undefined
+                      }
+                      placeholder="e.g. Aarti Sharma"
+                      className={`mt-2 w-full rounded-xl border bg-cream/65 px-3.5 py-3 text-sm text-ink placeholder:text-ink-muted/65 transition focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-65 ${
+                        visibleErrors.buyerName
+                          ? "border-danger focus:border-danger focus:ring-danger/25"
+                          : "border-line hover:border-[#cbbba3] focus:border-[#12402b] focus:ring-[#12402b]/20"
+                      }`}
+                    />
+                    {visibleErrors.buyerName ? (
+                      <p
+                        id={buyerNameErrorId}
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-danger"
+                      >
+                        {visibleErrors.buyerName}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {/* Flat Number */}
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label
+                        htmlFor={flatNumberId}
+                        className="text-sm font-semibold text-ink"
+                      >
+                        Flat / house number
+                      </label>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {flatNumber.trim().length}/{MAX_FLAT_NUMBER}
+                      </span>
+                    </div>
+                    <input
+                      ref={flatNumberInputRef}
+                      id={flatNumberId}
+                      name="flatNumber"
+                      type="text"
+                      autoComplete="address-line2"
+                      required
+                      disabled={isSubmitting}
+                      maxLength={MAX_FLAT_NUMBER}
+                      value={flatNumber}
+                      onChange={(event) => {
+                        setFlatNumber(event.target.value);
+                        if (submissionError) setSubmissionError(null);
+                      }}
+                      onBlur={() =>
+                        setTouched((prev) => ({ ...prev, flatNumber: true }))
+                      }
+                      aria-invalid={Boolean(visibleErrors.flatNumber)}
+                      aria-describedby={
+                        visibleErrors.flatNumber ? flatNumberErrorId : undefined
+                      }
+                      placeholder="e.g. B-402"
+                      className={`mt-2 w-full rounded-xl border bg-cream/65 px-3.5 py-3 text-sm text-ink placeholder:text-ink-muted/65 transition focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-65 ${
+                        visibleErrors.flatNumber
+                          ? "border-danger focus:border-danger focus:ring-danger/25"
+                          : "border-line hover:border-[#cbbba3] focus:border-[#12402b] focus:ring-[#12402b]/20"
+                      }`}
+                    />
+                    {visibleErrors.flatNumber ? (
+                      <p
+                        id={flatNumberErrorId}
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-danger"
+                      >
+                        {visibleErrors.flatNumber}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              {/* Payment Method Card */}
+              <fieldset
+                aria-labelledby={paymentLegendId}
+                aria-describedby={
+                  visibleErrors.paymentMethod ? paymentErrorId : undefined
+                }
+                disabled={isSubmitting}
+                className="rounded-[1.35rem] border border-line bg-card p-5 shadow-[0_8px_28px_rgba(36,29,22,0.05)] sm:p-6"
+              >
+                <legend
+                  id={paymentLegendId}
+                  className="sr-only"
+                >
+                  Select payment method
+                </legend>
+                <div className="border-b border-line pb-4">
+                  <h2 className="font-serif text-xl font-semibold text-ink">
+                    Payment method
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Choose how you prefer to settle once {shopName || "the shop"} confirms your tiffin.
+                  </p>
+                </div>
+
+                <div className="mt-5 grid gap-3.5 sm:grid-cols-2">
+                  {/* GPay / UPI */}
+                  <label
+                    className={`group relative flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 transition duration-200 ${
+                      paymentMethod === "upi"
+                        ? "border-[#12402b] bg-gradient-to-br from-[#f1f8f3] to-[#e6f2ea] shadow-[0_6px_18px_rgba(18,64,43,0.10)] ring-1 ring-[#12402b]"
+                        : "border-line bg-cream/40 hover:border-[#12402b]/45 hover:bg-cream/80"
+                    } ${isSubmitting ? "cursor-not-allowed opacity-65" : ""}`}
+                  >
+                    <input
+                      ref={upiRadioRef}
+                      type="radio"
+                      name="paymentMethod"
+                      value="upi"
+                      checked={paymentMethod === "upi"}
+                      onChange={() => {
+                        setPaymentMethod("upi");
+                        setTouched((prev) => ({ ...prev, paymentMethod: true }));
+                        if (submissionError) setSubmissionError(null);
+                      }}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+                        paymentMethod === "upi"
+                          ? "border-[#12402b]/20 bg-[#12402b] text-white"
+                          : "border-line bg-white text-ink-muted group-hover:text-[#12402b]"
+                      }`}
+                    >
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <rect x="4" y="3" width="16" height="18" rx="3" />
+                        <path d="M9 17h6M12 7v5m0 0-2-2m2 2 2-2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          GPay / UPI
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                            paymentMethod === "upi"
+                              ? "border-[#12402b] bg-[#12402b]"
+                              : "border-[#b9ab97] bg-white"
+                          }`}
+                        >
+                          {paymentMethod === "upi" ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                      </span>
+                      <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
+                        Pay via GPay, PhonePe, or any UPI app after confirmation.
+                      </span>
+                    </span>
+                  </label>
+
+                  {/* Cash on Delivery */}
+                  <label
+                    className={`group relative flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 transition duration-200 ${
+                      paymentMethod === "cod"
+                        ? "border-[#12402b] bg-gradient-to-br from-[#f1f8f3] to-[#e6f2ea] shadow-[0_6px_18px_rgba(18,64,43,0.10)] ring-1 ring-[#12402b]"
+                        : "border-line bg-cream/40 hover:border-[#12402b]/45 hover:bg-cream/80"
+                    } ${isSubmitting ? "cursor-not-allowed opacity-65" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="paymentMethod"
+                      value="cod"
+                      checked={paymentMethod === "cod"}
+                      onChange={() => {
+                        setPaymentMethod("cod");
+                        setTouched((prev) => ({ ...prev, paymentMethod: true }));
+                        if (submissionError) setSubmissionError(null);
+                      }}
+                      className="sr-only"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+                        paymentMethod === "cod"
+                          ? "border-[#12402b]/20 bg-[#12402b] text-white"
+                          : "border-line bg-white text-ink-muted group-hover:text-[#12402b]"
+                      }`}
+                    >
+                      <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <rect x="3" y="6" width="18" height="12" rx="2.5" />
+                        <circle cx="12" cy="12" r="2.5" />
+                        <path d="M7 12h.01M17 12h.01" strokeLinecap="round" />
+                      </svg>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          Cash on Delivery
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                            paymentMethod === "cod"
+                              ? "border-[#12402b] bg-[#12402b]"
+                              : "border-[#b9ab97] bg-white"
+                          }`}
+                        >
+                          {paymentMethod === "cod" ? (
+                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                          ) : null}
+                        </span>
+                      </span>
+                      <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
+                        Hand cash directly when your tiffin arrives at your flat.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                {visibleErrors.paymentMethod ? (
+                  <p
+                    id={paymentErrorId}
+                    role="alert"
+                    className="mt-3 text-xs font-medium text-danger"
+                  >
+                    {visibleErrors.paymentMethod}
+                  </p>
+                ) : null}
+              </fieldset>
+
+              {/* Active loading skeleton */}
+              {isSubmitting ? <CheckoutSkeleton /> : null}
+
+              {/* Submission Error Banner (preserves form & cart + supports safe retry) */}
+              {submissionError ? (
+                <div
+                  role="alert"
+                  data-testid="checkout-error-banner"
+                  className="rounded-[1.25rem] border border-[#eabfb9] bg-danger-soft p-5 text-danger shadow-sm"
+                >
+                  <div className="flex items-start gap-3">
+                    <svg
+                      className="mt-0.5 h-5 w-5 shrink-0"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm-.75-11.5a.75.75 0 0 1 1.5 0v4.25a.75.75 0 0 1-1.5 0V6.5zm.75 8a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold">{submissionError.title}</p>
+                      <p className="mt-1 text-sm leading-relaxed text-ink">
+                        {submissionError.message}
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-2.5">
+                        {submissionError.canRetry ? (
+                          <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            data-testid="retry-order-button"
+                            className="inline-flex items-center rounded-xl bg-[#12402b] px-4 py-2 text-xs font-semibold text-[#fbf7f0] transition hover:bg-[#0c2e1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+                          >
+                            Try again safely
+                          </button>
+                        ) : null}
+                        {submissionError.suggestBackToMenu ? (
+                          <button
+                            type="button"
+                            onClick={onBack}
+                            disabled={isSubmitting}
+                            className="inline-flex items-center rounded-xl border border-danger/30 bg-white px-4 py-2 text-xs font-semibold text-danger transition hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+                          >
+                            Back to menu
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Right column: Order Summary & Desktop Primary CTA */}
+            <aside className="lg:sticky lg:top-8">
+              <div className="rounded-[1.35rem] border border-line bg-card p-5 shadow-[0_10px_32px_rgba(36,29,22,0.06)] sm:p-6">
+                <div className="flex items-baseline justify-between gap-2 border-b border-line pb-4">
+                  <div>
+                    <h2 className="font-serif text-xl font-semibold text-ink">
+                      Your tiffin basket
+                    </h2>
+                    <p className="mt-0.5 text-xs text-ink-muted">
+                      {summary.totalQuantity}{" "}
+                      {summary.totalQuantity === 1 ? "portion" : "portions"} from{" "}
+                      {shopName || shopSlug}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    disabled={isSubmitting}
+                    className="text-xs font-semibold text-[#12402b] underline decoration-[#12402b]/40 underline-offset-4 transition hover:text-[#0c2e1f] disabled:opacity-50"
+                  >
+                    Edit items
+                  </button>
+                </div>
+
+                <ul className="mt-4 divide-y divide-line">
+                  {summary.lines.map((line) => (
+                    <li
+                      key={line.itemId}
+                      className="flex items-start justify-between gap-3.5 py-3.5 first:pt-1 last:pb-1"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <DishArtwork itemId={line.itemId} name={line.name} />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-ink">
+                              {line.name}
+                            </p>
+                            <span className="inline-flex items-center rounded-full border border-[#d6e3da] bg-[#eef5f0] px-2 py-0.5 text-[11px] font-semibold text-[#12402b] tabular-nums">
+                              × {line.quantity}
+                            </span>
+                          </div>
+                          {line.description ? (
+                            <p className="mt-0.5 line-clamp-2 text-xs text-ink-muted">
+                              {line.description}
+                            </p>
+                          ) : null}
+                          <p className="mt-1 text-xs text-ink-muted tabular-nums">
+                            {line.missingFromMenu
+                              ? "Unavailable"
+                              : `${formatPaise(line.unitPricePaise)} each`}
+                          </p>
+                          {line.exceedsStock && !line.missingFromMenu ? (
+                            <p className="mt-1 inline-block rounded-md bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger">
+                              {line.soldOut || line.stock <= 0
+                                ? "Sold out"
+                                : `Only ${line.stock} left`}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <p className="shrink-0 text-sm font-semibold text-ink tabular-nums">
+                        {line.missingFromMenu ? "—" : formatPaise(line.lineTotalPaise)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-4 space-y-2 border-t border-line pt-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-sm font-semibold text-ink">
+                      Estimated subtotal
+                    </span>
+                    <span
+                      data-testid="estimated-subtotal"
+                      className="font-serif text-2xl font-semibold text-[#12402b] tabular-nums"
+                    >
+                      {estimatedTotalFormatted}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-ink-muted">
+                    Final bill is confirmed by the shop using live menu prices when saved.
+                  </p>
+                </div>
+
+                {/* Desktop CTA */}
+                <div className="mt-5 hidden lg:block">
+                  <button
+                    type="submit"
+                    disabled={!canPlaceOrder}
+                    data-testid="place-order-desktop"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#12402b] px-5 py-3.5 text-sm font-semibold text-[#fbf7f0] shadow-[0_8px_22px_rgba(18,64,43,0.24)] transition duration-200 hover:-translate-y-0.5 hover:bg-[#0c2e1f] active:translate-y-0 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b] focus-visible:ring-offset-2"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                        />
+                        <span>Placing order…</span>
+                      </>
+                    ) : (
+                      <span>{ctaText}</span>
+                    )}
+                  </button>
+                  <p className="mt-3 text-center text-[11px] text-ink-muted">
+                    Protected by duplicate-order prevention · Safe retry enabled
+                  </p>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          {/* Mobile Sticky Bottom Checkout CTA */}
+          <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line/90 bg-cream/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(36,29,22,0.09)] backdrop-blur-md lg:hidden">
+            <div className="mx-auto flex max-w-2xl items-center gap-3">
+              <div className="min-w-0 shrink-0">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                  Est. total
+                </p>
+                <p className="font-serif text-lg font-semibold text-[#12402b] tabular-nums">
+                  {estimatedTotalFormatted}
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={!canPlaceOrder}
+                data-testid="place-order-mobile"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#12402b] px-4 py-3.5 text-sm font-semibold text-[#fbf7f0] shadow-[0_6px_18px_rgba(18,64,43,0.26)] transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+              >
+                {isSubmitting ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                    />
+                    <span>Placing order…</span>
+                  </>
+                ) : (
+                  <span>{submissionError ? "Try again" : "Place order"}</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}
