@@ -1,6 +1,6 @@
 import "server-only";
 
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import type { MenuProposal, ShopMenu } from "@/lib/contracts";
@@ -121,6 +121,7 @@ async function recordEvidence(entry: EvidenceEntry): Promise<void> {
   const logName = getEvidenceLogPath();
   if (!logName) return;
   try {
+    await mkdir(join(process.cwd(), "outputs"), { recursive: true });
     await appendFile(
       join(process.cwd(), "outputs", basename(logName)),
       `${JSON.stringify(entry)}\n`,
