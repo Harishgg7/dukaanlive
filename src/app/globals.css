@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+/*
+ * Shared design tokens for DukaanLive.
+ * Every screen (storefront, checkout, seller dashboard) should use these
+ * tokens through Tailwind utilities (bg-cream, text-ink, rounded-card ...)
+ * instead of hard-coded colours.
+ */
+@theme {
+  --color-cream: #fbf7f0;
+  --color-card: #ffffff;
+  --color-ink: #241d16;
+  --color-ink-muted: #6d6155;
+  --color-line: #e8dfd2;
+  --color-brand: #b4530a;
+  --color-brand-strong: #8c3f05;
+  --color-brand-soft: #fde7cf;
+  --color-success: #1c7a4a;
+  --color-success-soft: #e3f5ea;
+  --color-warning: #9a5b00;
+  --color-warning-soft: #fdf1d8;
+  --color-danger: #a12a1f;
+  --color-danger-soft: #fbe6e3;
+
+  --radius-card: 1rem;
+  --radius-control: 0.625rem;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+
+  --shadow-card: 0 1px 2px rgb(36 29 22 / 0.06), 0 8px 24px rgb(36 29 22 / 0.06);
+}
+
+:root {
+  --page-max-width: 68rem;
+  --page-gutter: 1.25rem;
+  color-scheme: light;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--color-cream);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+
+  a {
+    color: var(--color-brand-strong);
+    text-underline-offset: 0.2em;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .page-shell {
+    margin-inline: auto;
+    width: 100%;
+    max-width: var(--page-max-width);
+    padding-inline: var(--page-gutter);
+  }
+
+  .surface {
+    background-color: var(--color-card);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+}
