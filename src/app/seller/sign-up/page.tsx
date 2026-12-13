@@ -36,8 +36,9 @@ export default function SellerSignUpPage() {
             Open your shop
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
-            For home bakers, tiffin kitchens and small neighbourhood shops. Create
-            an account, then add your business name, shop link and WhatsApp number.
+            For tiffin kitchens, home bakers and other small local businesses.
+            Create an account, then add your business name, shop link and
+            WhatsApp number.
           </p>
 
           {state?.status === "verify-email" ? (

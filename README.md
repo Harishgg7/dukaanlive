@@ -1,6 +1,6 @@
 # DukaanLive
 
-Voice-first storefronts and a seller console for neighbourhood tiffin shops.
+Voice-first storefronts and a seller console for small local businesses.
 A buyer opens a shop link, builds a cart, and places an order; the seller gets
 it on a dashboard, confirms or rejects it, and can change prices or stock by
 typing or speaking a note. Menu changes are AI-drafted, always reviewed, and
@@ -166,7 +166,7 @@ A seller can open a shop without a manual database step:
 | Site URL | `http://localhost:3000` locally, `https://<your-domain>` in production |
 | Redirect URLs (allowlist exactly these, no wildcards) | `http://localhost:3000/auth/callback` and `https://<your-domain>/auth/callback` |
 | Confirm email | Keep enabled for production; the app supports it and shows the check-your-email state. If it is disabled, `signUp` returns a session and the seller goes straight to `/seller`. |
-| Custom SMTP | **Required for real sellers.** Supabase's built-in email service only delivers to project team members and is rate-limited. Configure Auth → SMTP so a home baker on an ordinary email address actually receives the confirmation link. |
+| Custom SMTP | **Required for real sellers.** Supabase's built-in email service only delivers to project team members and is rate-limited. Until Auth → SMTP is configured, a seller on an ordinary email address sees an honest "this deployment cannot send your verification email yet" message at sign-up (the app never calls the address invalid). Configure SMTP so a tiffin kitchen, home baker or other local shop actually receives the confirmation link. |
 | `NEXT_PUBLIC_SITE_URL` | Must be the same origin as the Site URL, because sign-up builds `emailRedirectTo` as `<NEXT_PUBLIC_SITE_URL>/auth/callback`. |
 
 Confirmation uses the PKCE flow, so the code verifier lives in a cookie in the
@@ -301,7 +301,7 @@ See [`docs/adaption.md`](docs/adaption.md) for the full contract. In short:
 npm.cmd test
 ```
 
-79 tests across 22 suites:
+84 tests across 23 suites:
 
 - `tests/contracts.test.ts` — request/proposal parsers, limits, fixtures,
   money formatting and the WhatsApp bill.
@@ -321,6 +321,11 @@ npm.cmd test
   `add_shop_item`: one shop per seller, repeat submits, a slug taken by another
   seller, compatibility with pre-existing shops, generated item ids, revision
   bumps, owner scoping, grants, and a public menu with no seller phone number.
+- `tests/signup-errors.test.ts` — sign-up error wording: a restricted recipient or
+  a failed confirmation send is reported as an email delivery gap this
+  deployment cannot bridge yet, never as an invalid address, alongside the
+  existing account, rate-limit, closed-signup, weak-password and fallback
+  mappings.
 
 The PGlite bootstrap lives in `tests/support/supabase-bootstrap.sql`; it is
 never applied to a hosted project. Tests use only fake credentials and a local

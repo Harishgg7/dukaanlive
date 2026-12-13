@@ -11,31 +11,11 @@ import {
   isEmailAddress,
 } from "@/lib/validation";
 
+import { signUpErrorMessage } from "./errors";
 import type { SignUpState } from "./types";
 
 /** The one confirmation route this app accepts. Never taken from input. */
 const EMAIL_CALLBACK_PATH = "/auth/callback";
-
-/** Maps provider wording to a clear message without echoing provider details. */
-function signUpErrorMessage(raw: string | undefined): string {
-  const message = (raw ?? "").toLowerCase();
-  if (message.includes("already registered") || message.includes("already exists")) {
-    return "An account with this email already exists. Sign in instead.";
-  }
-  if (message.includes("password")) {
-    return `Choose a password with at least ${MIN_PASSWORD} characters.`;
-  }
-  if (message.includes("rate limit") || message.includes("too many")) {
-    return "Too many attempts just now. Wait a minute and try again.";
-  }
-  if (message.includes("signups not allowed") || message.includes("signup is disabled")) {
-    return "New seller accounts are closed on this deployment.";
-  }
-  if (message.includes("invalid email") || message.includes("email address")) {
-    return "Enter a valid email address.";
-  }
-  return "We could not create your account. Please try again.";
-}
 
 /**
  * Seller sign-up with Supabase Auth email + password.
@@ -45,6 +25,10 @@ function signUpErrorMessage(raw: string | undefined): string {
  * a fixed same-origin `/auth/callback`: the path is a constant and the origin
  * comes from configuration, never from the form, a query string or the request
  * host. Email confirmation stays enabled when the Supabase project requires it.
+ *
+ * A restricted recipient or a failed confirmation send is reported as a
+ * deployment that cannot send verification email yet (see ./errors), never as
+ * an invalid address.
  */
 export async function signUpAction(
   _previousState: SignUpState,
@@ -107,7 +91,7 @@ export async function signUpAction(
   });
 
   if (error) {
-    return { status: "error", message: signUpErrorMessage(error.message) };
+    return { status: "error", message: signUpErrorMessage(error) };
   }
 
   // A session means email confirmation is disabled for this project: the

@@ -2,7 +2,7 @@
   "name": "dukaanlive",
   "version": "0.1.0",
   "private": true,
-  "description": "DukaanLive — a voice-first storefront and seller console for neighbourhood tiffin shops.",
+  "description": "DukaanLive — a voice-first storefront and seller console for small local businesses.",
   "engines": {
     "node": ">=20.9"
   },

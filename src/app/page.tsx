@@ -5,9 +5,9 @@ import type { ReactElement } from "react";
 import { TiffinCarrierArt, TiffinMark } from "@/features/storefront/artwork";
 
 export const metadata: Metadata = {
-  title: "DukaanLive · Neighbourhood food shops, ordered simply",
+  title: "DukaanLive · Neighbourhood shops, ordered simply",
   description:
-    "Open a shop link for your tiffin kitchen, home bakes or small food business. Buyers order in a minute, and sellers update their catalog by voice or text.",
+    "Open a shop link for your tiffin kitchen, home bakes or other small local business. Buyers order in a minute, and sellers update their catalogue by voice or text.",
 };
 
 function MicIcon(): ReactElement {
@@ -80,19 +80,19 @@ export default function HomePage(): ReactElement {
         >
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand-strong">
-              For neighbourhood food sellers
+              For small local businesses
             </p>
             <h1
               id="hero-title"
               className="mt-3 font-serif text-[2.4rem] font-semibold leading-[1.02] tracking-[-0.02em] text-ink sm:text-6xl lg:text-[4.2rem]"
             >
-              Your kitchen,{" "}
+              Your shop,{" "}
               <em className="italic text-brand-strong">
-                open for orders tonight.
+                open for orders.
               </em>
             </h1>
             <p className="mt-5 max-w-md text-[0.975rem] leading-relaxed text-ink-muted sm:text-lg">
-              Tiffin kitchens, home bakers and small food shops: create a shop
+              Tiffin kitchens, home bakers and other local shops: create a shop
               link, add what is available today, and take orders without an app.
             </p>
 
@@ -107,8 +107,7 @@ export default function HomePage(): ReactElement {
                 </Link>
 
                 <p className="text-xs leading-relaxed text-ink-muted">
-                  Free to set up. Add products, share your link, and take orders
-                  on WhatsApp.
+                  Add products, share your link, and take orders on WhatsApp.
                 </p>
               </div>
 
@@ -130,18 +129,8 @@ export default function HomePage(): ReactElement {
               </Link>
 
               <p className="text-xs leading-relaxed text-ink-muted">
-                The example is a test kitchen with fictional details; its sample
-                WhatsApp number cannot receive messages.
-              </p>
-
-              <p className="text-xs leading-relaxed text-ink-muted">
-                Already selling?{" "}
-                <Link
-                  href="/seller/sign-in"
-                  className="font-semibold text-brand-strong underline decoration-brand/40 underline-offset-4"
-                >
-                  Seller sign in
-                </Link>
+                A fictional example with sample details; its WhatsApp number
+                cannot receive messages.
               </p>
             </div>
           </div>
