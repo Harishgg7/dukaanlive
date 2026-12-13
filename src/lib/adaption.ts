@@ -9,7 +9,12 @@ import {
   getAdaptionTimeoutMs,
   getEvidenceLogPath,
 } from "@/lib/env";
-import { parseMenuProposal, validateProposalAgainstMenu } from "@/lib/validation";
+import {
+  parseMenuProposal,
+  parseProductDraft,
+  validateProposalAgainstMenu,
+  type ProductDraft,
+} from "@/lib/validation";
 
 /**
  * Adaption AI provider adapter.
@@ -132,21 +137,23 @@ async function recordEvidence(entry: EvidenceEntry): Promise<void> {
   }
 }
 
-export type ProposeMenuInput = {
-  shopSlug: string;
-  menu: ShopMenu;
-  text: string;
+type CompletionOutcome = {
+  payload: unknown;
+  content: string;
+  model: string;
 };
 
 /**
- * Calls Adaption and returns a validated draft proposal.
- * Throws MenuAiUnavailableError with a clear code on any failure.
+ * The single Adaption transport. Server-only: the key never reaches the
+ * browser. Throws MenuAiUnavailableError with a clear code on any failure.
  */
-export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal> {
+async function requestCompletion(
+  system: string,
+  userText: string,
+): Promise<CompletionOutcome> {
   const config = getAdaptionConfig();
   if (!config) throw new MenuAiUnavailableError("menu_ai_unconfigured");
 
-  const startedAt = Date.now();
   let response: Response;
   try {
     response = await fetch(config.endpoint, {
@@ -161,8 +168,8 @@ export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal
         temperature: 0,
         response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: buildSystemPrompt(input.menu) },
-          { role: "user", content: input.text },
+          { role: "system", content: system },
+          { role: "user", content: userText },
         ],
       }),
       signal: AbortSignal.timeout(getAdaptionTimeoutMs()),
@@ -186,14 +193,35 @@ export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal
   const content = extractContent(payload);
   if (!content) throw new MenuAiUnavailableError("menu_ai_invalid");
 
-  let raw: unknown;
+  return { payload, content, model: config.model };
+}
+
+function parseJsonContent(content: string): unknown {
   try {
-    raw = JSON.parse(stripCodeFence(content)) as unknown;
+    return JSON.parse(stripCodeFence(content)) as unknown;
   } catch {
     throw new MenuAiUnavailableError("menu_ai_invalid");
   }
+}
 
-  const parsed = parseMenuProposal(raw);
+export type ProposeMenuInput = {
+  shopSlug: string;
+  menu: ShopMenu;
+  text: string;
+};
+
+/**
+ * Calls Adaption and returns a validated draft proposal.
+ * Throws MenuAiUnavailableError with a clear code on any failure.
+ */
+export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal> {
+  const startedAt = Date.now();
+  const completion = await requestCompletion(
+    buildSystemPrompt(input.menu),
+    input.text,
+  );
+
+  const parsed = parseMenuProposal(parseJsonContent(completion.content));
   if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
 
   const checked = validateProposalAgainstMenu(parsed.value, input.menu);
@@ -202,10 +230,13 @@ export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal
   await recordEvidence({
     at: new Date().toISOString(),
     provider: "adaption",
-    completionId: isRecord(payload) ? sanitizeEvidenceField(payload.id) : null,
+    completionId: isRecord(completion.payload)
+      ? sanitizeEvidenceField(completion.payload.id)
+      : null,
     model:
-      (isRecord(payload) ? sanitizeEvidenceField(payload.model) : null) ??
-      sanitizeEvidenceField(config.model),
+      (isRecord(completion.payload)
+        ? sanitizeEvidenceField(completion.payload.model)
+        : null) ?? sanitizeEvidenceField(completion.model),
     shopSlug: sanitizeEvidenceField(input.shopSlug),
     revision: input.menu.revision,
     changeCount: checked.value.changes.length,
@@ -213,4 +244,38 @@ export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal
   });
 
   return checked.value;
+}
+
+const PRODUCT_SYSTEM_INSTRUCTIONS = `You extract exactly one new catalog product from a small local business seller's note (for example a tiffin kitchen, home baker or local shop).
+Reply with ONLY a JSON object of this exact shape:
+{"name": <string|null>, "pricePaise": <integer|null>, "stock": <integer|null>}
+Rules:
+- The note describes exactly one product. If it mentions more than one, use the first product only.
+- "name" is the product name the seller said, 1 to 80 characters. Use null when the note does not name a product.
+- "pricePaise" is the price in integer paise (65.50 rupees means 6550), between 100 and 1000000. Use null when the note has no price.
+- "stock" is the available quantity as a whole number between 0 and 10000. Use null when the note has no stock or quantity.
+- Include only these three keys. Never invent a name, price or stock the seller did not say, and never carry a value over from another product.
+- Do not include a description, category, id, currency or any other field.`;
+
+export type DraftProductInput = {
+  text: string;
+};
+
+/**
+ * Calls Adaption and returns validated details for exactly one new product.
+ * Nullable fields mean the note did not mention them: the seller's form keeps
+ * its own value. Nothing is saved here.
+ */
+export async function draftProduct(
+  input: DraftProductInput,
+): Promise<ProductDraft> {
+  const completion = await requestCompletion(
+    PRODUCT_SYSTEM_INSTRUCTIONS,
+    input.text,
+  );
+
+  const parsed = parseProductDraft(parseJsonContent(completion.content));
+  if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
+
+  return parsed.value;
 }

@@ -2,18 +2,24 @@
 
 import { useId, useState, type FormEvent } from "react";
 
+import { useSpeechRecognition } from "@/features/menu-input/useSpeechRecognition";
 import type { ShopMenu } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
   MAX_ITEM_DESCRIPTION,
   MAX_ITEM_NAME,
   MAX_PRICE_PAISE,
+  MAX_PROPOSAL_TEXT,
   MAX_STOCK,
   MIN_PRICE_PAISE,
 } from "@/lib/validation";
 
-import { addShopProduct } from "./api";
-import { parseRupeesToPaise, parseStockInput } from "./menuDraft";
+import { addShopProduct, fillProductDraft } from "./api";
+import {
+  formatRupeesInput,
+  parseRupeesToPaise,
+  parseStockInput,
+} from "./menuDraft";
 
 export type AddProductPanelProps = {
   shopSlug: string;
@@ -38,8 +44,11 @@ export function AddProductPanel({
   const descriptionId = useId();
   const priceId = useId();
   const stockId = useId();
+  const noteId = useId();
+  const speechHelpId = useId();
 
   const [name, setName] = useState("");
+  const [note, setNote] = useState("");
   const [description, setDescription] = useState("");
   const [priceInput, setPriceInput] = useState("");
   const [stockInput, setStockInput] = useState("");
@@ -47,6 +56,17 @@ export function AddProductPanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [filling, setFilling] = useState(false);
+  const [fillNotice, setFillNotice] = useState<string | null>(null);
+  const [fillError, setFillError] = useState<string | null>(null);
+
+  const speech = useSpeechRecognition((transcript) => {
+    setNote((previous) => {
+      const merged =
+        previous.trim().length > 0 ? `${previous.trim()} ${transcript}` : transcript;
+      return merged.slice(0, MAX_PROPOSAL_TEXT);
+    });
+  });
 
   const pricePaise = parseRupeesToPaise(priceInput);
   const stock = parseStockInput(stockInput);
@@ -80,11 +100,13 @@ export function AddProductPanel({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (blocked || submitting) return;
+    if (blocked || submitting || filling || speech.listening) return;
 
     setShowErrors(true);
     setError(null);
     setSuccess(null);
+    setFillNotice(null);
+    setFillError(null);
 
     if (nameError || descriptionError || priceError || stockError) return;
     if (pricePaise === null || stock === null) return;
@@ -106,6 +128,7 @@ export function AddProductPanel({
       setDescription("");
       setPriceInput("");
       setStockInput("");
+      setNote("");
       setShowErrors(false);
     } else if (result.kind === "unauthenticated") {
       setError("Your seller session expired. Sign in again to add products.");
@@ -118,6 +141,66 @@ export function AddProductPanel({
     }
 
     setSubmitting(false);
+  }
+
+  async function handleFill() {
+    const trimmedNote = note.trim();
+
+    if (trimmedNote.length === 0) {
+      setFillError(
+        'Type or say the product, for example "Masala dosa, ₹65, 8 in stock".',
+      );
+      return;
+    }
+    if (blocked || filling || submitting || speech.listening) return;
+
+    setFilling(true);
+    setFillError(null);
+    setFillNotice(null);
+    setError(null);
+    setSuccess(null);
+
+    const result = await fillProductDraft(shopSlug, trimmedNote);
+
+    if (result.kind === "ok") {
+      const filled: string[] = [];
+      if (result.data.name !== null) {
+        setName(result.data.name);
+        filled.push("name");
+      }
+      if (result.data.pricePaise !== null) {
+        setPriceInput(formatRupeesInput(result.data.pricePaise));
+        filled.push("price");
+      }
+      if (result.data.stock !== null) {
+        setStockInput(String(result.data.stock));
+        filled.push("stock");
+      }
+      setShowErrors(false);
+      if (filled.length === 0) {
+        setFillError(
+          "No product details were found in that note. Type them in below, or rephrase and try again.",
+        );
+      } else {
+        setFillNotice(
+          `Filled the ${filled.join(", ")} from your note. Check and edit anything, then press Add product.`,
+        );
+      }
+    } else if (result.kind === "unauthenticated") {
+      setFillError(
+        "Your seller session expired. Sign in again to fill product details.",
+      );
+    } else if (result.kind === "fixture_fallback") {
+      setFillError(
+        "Filling from a note needs the live backend. This preview cannot save.",
+      );
+    } else if (result.kind === "no_shop") {
+      setFillError("This account has no shop yet. Finish shop setup first.");
+    } else {
+      setFillError(result.message);
+    }
+
+    setFilling(false);
   }
 
   return (
@@ -153,7 +236,107 @@ export function AddProductPanel({
       ) : null}
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
-        <fieldset disabled={blocked || submitting} className="space-y-4">
+        <fieldset disabled={blocked || submitting || filling} className="space-y-4">
+          <div className="rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-3.5">
+            <label
+              htmlFor={noteId}
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
+              Describe the product{" "}
+              <span className="normal-case tracking-normal">(type or speak)</span>
+            </label>
+            <textarea
+              id={noteId}
+              name="productNote"
+              rows={2}
+              maxLength={MAX_PROPOSAL_TEXT}
+              value={note}
+              onChange={(event) =>
+                setNote(event.target.value.slice(0, MAX_PROPOSAL_TEXT))
+              }
+              aria-describedby={`${noteId}-help`}
+              placeholder="Masala dosa, ₹65, 8 in stock"
+              className="mt-1.5 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3 py-2 text-sm text-[#30180F] focus:border-[#C58B45] focus:outline-none focus:ring-2 focus:ring-[#C58B45]/25 disabled:opacity-60"
+            />
+
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleFill()}
+                disabled={filling || speech.listening}
+                className="min-h-10 rounded-xl bg-[#C58B45] px-3.5 py-1.5 text-xs font-semibold text-[#30180F] transition-colors hover:bg-[#C58B45]/80 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {filling ? "Reading your note…" : "Fill product details"}
+              </button>
+              <button
+                type="button"
+                onClick={speech.listening ? speech.stop : speech.start}
+                disabled={speech.support !== "available" || filling}
+                aria-pressed={speech.listening}
+                aria-describedby={speechHelpId}
+                className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#30180F] transition-colors hover:bg-[#E8D5B9]/40 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {speech.phase === "starting"
+                  ? "Starting microphone…"
+                  : speech.listening
+                    ? "Stop listening"
+                    : "Speak instead"}
+              </button>
+            </div>
+
+            <p
+              id={`${noteId}-help`}
+              className="mt-1.5 text-xs leading-relaxed text-[#68412D]"
+            >
+              AI fills only the name, price and stock it can find. Anything it
+              does not hear stays exactly as you typed it. Review before adding.
+            </p>
+
+            <p
+              id={speechHelpId}
+              aria-live="polite"
+              className="mt-1 text-xs text-[#68412D]"
+            >
+              {speech.support === "checking"
+                ? "Checking browser voice support…"
+                : speech.support === "unavailable"
+                  ? "Voice input is not available in this browser. Type the note instead."
+                  : speech.phase === "starting"
+                    ? "Starting microphone…"
+                    : speech.phase === "listening"
+                      ? "Listening — speak now."
+                      : "Voice input uses your browser's speech recognition in your device language. Audio is handled by the browser; DukaanLive does not store it."}
+            </p>
+
+            {speech.interim ? (
+              <p aria-live="polite" className="mt-1 text-xs italic text-[#68412D]">
+                Listening: {speech.interim}
+              </p>
+            ) : null}
+
+            {speech.error ? (
+              <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl bg-[#C47756]/12 px-3 py-2">
+                <p role="alert" className="text-xs text-[#30180F]">
+                  {speech.error}
+                </p>
+                <button
+                  type="button"
+                  onClick={speech.start}
+                  className="text-xs font-semibold text-[#30180F] underline"
+                >
+                  Try again
+                </button>
+                <button
+                  type="button"
+                  onClick={speech.clearError}
+                  className="text-xs font-semibold text-[#68412D] underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
+          </div>
+
           <div>
             <label
               htmlFor={nameId}
@@ -278,7 +461,7 @@ export function AddProductPanel({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              disabled={blocked || submitting}
+              disabled={blocked || submitting || filling || speech.listening}
               className="min-h-11 rounded-2xl bg-[#30180F] px-5 py-2 text-sm font-semibold text-[#FFF6E9] shadow-sm transition-colors hover:bg-[#68412D] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submitting ? "Adding product…" : "Add product"}
@@ -290,6 +473,19 @@ export function AddProductPanel({
         </fieldset>
 
         <div aria-live="polite">
+          {fillNotice ? (
+            <p className="rounded-2xl border border-[#C58B45]/60 bg-[#C58B45]/18 px-4 py-3 text-sm font-medium text-[#30180F]">
+              {fillNotice}
+            </p>
+          ) : null}
+          {fillError ? (
+            <p
+              role="alert"
+              className="rounded-2xl border border-[#C47756]/60 bg-[#C47756]/14 px-4 py-3 text-sm text-[#30180F]"
+            >
+              {fillError}
+            </p>
+          ) : null}
           {success ? (
             <p className="rounded-2xl border border-[#C58B45]/60 bg-[#C58B45]/18 px-4 py-3 text-sm font-medium text-[#30180F]">
               {success}

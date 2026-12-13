@@ -155,6 +155,54 @@ export function parseNewProductInput(value: unknown): ParseResult<NewProductInpu
   };
 }
 
+/** A one-product detail draft. `null` means the note did not say, never a guess. */
+export type ProductDraft = {
+  name: string | null;
+  pricePaise: number | null;
+  stock: number | null;
+};
+
+const PRODUCT_DRAFT_KEYS = new Set(["name", "pricePaise", "stock"]);
+
+/**
+ * Strict shape/bounds check for the product-draft response. Only the three
+ * documented keys are allowed; absent or null fields stay null so the form can
+ * leave the seller's own value untouched.
+ */
+export function parseProductDraft(value: unknown): ParseResult<ProductDraft> {
+  if (!isRecord(value)) return { ok: false, error: "draft_invalid" };
+
+  for (const key of Object.keys(value)) {
+    if (!PRODUCT_DRAFT_KEYS.has(key)) {
+      return { ok: false, error: "draft_unknown_field" };
+    }
+  }
+
+  let name: string | null = null;
+  if (value.name !== undefined && value.name !== null) {
+    name = trimmedString(value.name, 1, MAX_ITEM_NAME);
+    if (!name) return { ok: false, error: "draft_name_invalid" };
+  }
+
+  let pricePaise: number | null = null;
+  if (value.pricePaise !== undefined && value.pricePaise !== null) {
+    if (!isIntInRange(value.pricePaise, MIN_PRICE_PAISE, MAX_PRICE_PAISE)) {
+      return { ok: false, error: "draft_price_invalid" };
+    }
+    pricePaise = value.pricePaise;
+  }
+
+  let stock: number | null = null;
+  if (value.stock !== undefined && value.stock !== null) {
+    if (!isIntInRange(value.stock, 0, MAX_STOCK)) {
+      return { ok: false, error: "draft_stock_invalid" };
+    }
+    stock = value.stock;
+  }
+
+  return { ok: true, value: { name, pricePaise, stock } };
+}
+
 /** Email shape check used by the sign-up form. Deliberately simple and local. */
 export function isEmailAddress(value: unknown): value is string {
   if (typeof value !== "string") return false;

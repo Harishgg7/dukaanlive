@@ -4,7 +4,11 @@ import type {
   SellerShop,
   ShopMenu,
 } from "@/lib/contracts";
-import type { SellerOrderPatch } from "@/lib/validation";
+import {
+  parseProductDraft,
+  type ProductDraft,
+  type SellerOrderPatch,
+} from "@/lib/validation";
 
 import type { SellerApiResult } from "./types";
 
@@ -46,6 +50,13 @@ function friendlySellerError(code: string, status: number): string {
       return "Enter a whole stock number from 0 to 10,000.";
     case "item_id_failed":
       return "The product could not be added just now. Please try again.";
+    case "menu_ai_unconfigured":
+      return "AI fill is not configured on this deployment. Type the product details manually.";
+    case "menu_ai_timeout":
+      return "The assistant took too long to reply. Try again, or type the product details.";
+    case "menu_ai_failed":
+    case "menu_ai_invalid":
+      return "The assistant could not read that note. Try rephrasing, or type the product details.";
     case "supabase_unconfigured":
       return "Live backend is not configured yet.";
     case "service_unavailable":
@@ -291,6 +302,73 @@ export async function patchSellerOrder(
       status: 0,
       code: "network_error",
       message: "Could not update the order. Check your connection and try again.",
+    };
+  }
+}
+
+/**
+ * POST /api/seller/[shopSlug]/product-draft { text } -> ProductDraft
+ *
+ * Read-only: Adaption proposes name/price/stock for one product. A null field
+ * means the note did not say, so the caller leaves that form value untouched.
+ */
+export async function fillProductDraft(
+  shopSlug: string,
+  text: string,
+): Promise<SellerApiResult<ProductDraft>> {
+  try {
+    const response = await fetch(
+      `/api/seller/${encodeURIComponent(shopSlug)}/product-draft`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ text }),
+      },
+    );
+
+    const { isJson, data } = await readJsonSafe(response);
+
+    if (response.status === 401) {
+      return { kind: "unauthenticated" };
+    }
+
+    if (response.status === 404 && !isJson) {
+      return { kind: "fixture_fallback", reason: "endpoint_missing" };
+    }
+
+    const code = extractErrorCode(data);
+    if (response.status === 503 && code === "supabase_unconfigured") {
+      return { kind: "fixture_fallback", reason: "supabase_unconfigured" };
+    }
+
+    if (!response.ok) {
+      return {
+        kind: "error",
+        status: response.status,
+        code,
+        message: friendlySellerError(code, response.status),
+      };
+    }
+
+    const parsed = parseProductDraft(data);
+    if (!parsed.ok) {
+      return {
+        kind: "error",
+        status: 500,
+        code: "invalid_response",
+        message: "Received an unexpected product draft from the server.",
+      };
+    }
+
+    return { kind: "ok", data: parsed.value };
+  } catch {
+    return {
+      kind: "error",
+      status: 0,
+      code: "network_error",
+      message:
+        "Could not reach the product assistant. Check your connection, or type the details.",
     };
   }
 }

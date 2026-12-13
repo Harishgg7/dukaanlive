@@ -170,16 +170,24 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
             aria-describedby={speechHelpId}
             className="rounded-control border border-line bg-card px-4 py-2 text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {speech.listening ? "Stop listening" : "Speak instead"}
+            {speech.phase === "starting"
+              ? "Starting microphone…"
+              : speech.listening
+                ? "Stop listening"
+                : "Speak instead"}
           </button>
         </div>
 
-        <p id={speechHelpId} className="text-xs text-ink-muted">
+        <p id={speechHelpId} aria-live="polite" className="text-xs text-ink-muted">
           {speech.support === "checking"
             ? "Checking browser voice support…"
-            : speech.support === "available"
-              ? "Voice input uses your browser's speech recognition in your device language. Audio is handled by the browser; DukaanLive does not store it."
-              : "Voice input is not available in this browser. Type your note instead."}
+            : speech.support === "unavailable"
+              ? "Voice input is not available in this browser. Type your note instead."
+              : speech.phase === "starting"
+                ? "Starting microphone…"
+                : speech.phase === "listening"
+                  ? "Listening — speak now."
+                  : "Voice input uses your browser's speech recognition in your device language. Audio is handled by the browser; DukaanLive does not store it."}
         </p>
 
         {speech.interim ? (
@@ -193,6 +201,13 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
             <p role="alert" className="text-sm text-warning">
               {speech.error}
             </p>
+            <button
+              type="button"
+              onClick={speech.start}
+              className="text-sm font-semibold text-ink underline"
+            >
+              Try again
+            </button>
             <button
               type="button"
               onClick={speech.clearError}
