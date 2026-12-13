@@ -1,6 +1,6 @@
 # DukaanLive
 
-Voice-first storefronts and a seller console for neighbourhood tiffin shops.
+Voice-first storefronts and a seller console for small local businesses.
 A buyer opens a shop link, builds a cart, and places an order; the seller gets
 it on a dashboard, confirms or rejects it, and can change prices or stock by
 typing or speaking a note. Menu changes are AI-drafted, always reviewed, and
@@ -30,7 +30,7 @@ No Express, no Pages Router, no client-side database keys.
 ## Repository layout
 
 ```
-src/app/                 routes: root placeholder, seller sign-in, /api
+src/app/                 routes: home, storefront, seller console, onboarding, /api
 src/app/api/             public shop + order endpoints, seller endpoints
 src/features/menu-input/ MenuInput (typed + browser voice) and speech hook
 src/lib/                 contracts, fixtures, validation, Supabase clients, db, Adaption
@@ -131,6 +131,50 @@ they never reach a client bundle.
   additionally require a same-origin `Origin` header.
 - Sessions are refreshed by `src/proxy.ts` (Next 16's Proxy, formerly
   middleware) for `/seller/*`; API routes refresh their own cookies.
+- Sign-up: `/seller/sign-up` creates the account (see self-serve onboarding
+  above). `/seller/sign-in` links to it, and an unconfirmed account gets a
+  specific "email not confirmed" hint instead of a generic password error.
+
+### Self-serve onboarding
+
+A seller can open a shop without a manual database step:
+
+1. `/seller/sign-up` creates the Supabase Auth account with email + password
+   (`signUpAction`). Email confirmation stays enabled when the project requires
+   it, and the form then shows a check-your-email state.
+2. The confirmation link returns to the fixed same-origin `/auth/callback`
+   route handler, which exchanges the PKCE code for a session and always ends
+   at `/seller`. No caller-supplied `next` or `redirect_to` target is trusted.
+3. `/seller` sends a signed-out visitor to sign-in, an account without a shop to
+   `/seller/setup`, and a seller with a shop to the dashboard.
+4. `/seller/setup` collects the business name, the lowercase shop link and an
+   E.164 WhatsApp number, then calls the service-only `create_shop` RPC. The
+   owner id comes only from the verified session. One shop per seller for this
+   scope: a repeat submit returns the existing shop, and a link already taken by
+   another seller is reported inline.
+5. The dashboard adds products through `POST /api/seller/[shopSlug]/items`
+   (service-only `add_shop_item`), shows the public `/s/<slug>` link with a share
+   action, and explains the empty-shop state until the first product exists.
+
+`/auth/callback` is a route handler and is deliberately outside the
+`src/proxy.ts` matcher, which only refreshes sessions for `/seller/*`.
+
+#### Supabase Auth settings for onboarding
+
+| Setting | Value |
+| --- | --- |
+| Site URL | `http://localhost:3000` locally, `https://<your-domain>` in production |
+| Redirect URLs (allowlist exactly these, no wildcards) | `http://localhost:3000/auth/callback` and `https://<your-domain>/auth/callback` |
+| Confirm email | Keep enabled for production; the app supports it and shows the check-your-email state. If it is disabled, `signUp` returns a session and the seller goes straight to `/seller`. |
+| Custom SMTP | **Required for real sellers.** Supabase's built-in email service only delivers to project team members and is rate-limited. Until Auth → SMTP is configured, a seller on an ordinary email address sees an honest "this deployment cannot send your verification email yet" message at sign-up (the app never calls the address invalid). Configure SMTP so a tiffin kitchen, home baker or other local shop actually receives the confirmation link. |
+| `NEXT_PUBLIC_SITE_URL` | Must be the same origin as the Site URL, because sign-up builds `emailRedirectTo` as `<NEXT_PUBLIC_SITE_URL>/auth/callback`. |
+
+Confirmation uses the PKCE flow, so the code verifier lives in a cookie in the
+browser that started sign-up: open the email link on that same device and
+browser. A link opened elsewhere cannot finish the exchange; the callback then
+redirects to `/seller/sign-in?notice=confirm_failed`, where the seller can sign
+in with the password they just chose (confirmation itself may already have
+succeeded). No code, token, password or email is logged.
 
 ### Multiple shops
 
@@ -149,6 +193,12 @@ ids such as `lemon-rice`; the primary key is `(shop_id, id)`.
 | `shop_items` | PK `(shop_id, id)`, integer `price_paise`, `stock`, `sold_out`, position |
 | `orders` | buyer name/flat, payment method/status, status, total paise, unique `(shop_id, idempotency_key)` and a request hash |
 | `order_lines` | itemised snapshots: item id, name, quantity, unit price at purchase |
+
+`20260211000000_seller_onboarding.sql` adds two service-role-only functions
+without touching the existing ones: `create_shop` (per-seller advisory lock, one
+shop per seller, a repeat submit returns the existing shop, a taken slug is
+reported through the unique constraint) and `add_shop_item` (same per-shop lock
+as publish/checkout, a generated unique item id, and a menu revision bump).
 
 Security model:
 
@@ -203,6 +253,7 @@ same-origin writes.
 | GET | `/api/seller` | – | `SellerShop` (first owned shop) |
 | POST | `/api/seller/[shopSlug]/proposals` | `{ text }` | `MenuProposal` draft |
 | POST | `/api/seller/[shopSlug]/publish` | `MenuProposal` | `ShopMenu` |
+| POST | `/api/seller/[shopSlug]/items` | `NewProductInput` | `ShopMenu` (201) |
 | PATCH | `/api/seller/[shopSlug]/orders/[orderId]` | `{ action }` or `{ paymentStatus }` | `SellerOrder` |
 
 Statuses: `400` validation, `401` unauthenticated, `404` unknown or not owned,
@@ -250,7 +301,7 @@ See [`docs/adaption.md`](docs/adaption.md) for the full contract. In short:
 npm.cmd test
 ```
 
-47 tests across 15 suites:
+84 tests across 23 suites:
 
 - `tests/contracts.test.ts` — request/proposal parsers, limits, fixtures,
   money formatting and the WhatsApp bill.
@@ -265,6 +316,16 @@ npm.cmd test
   missing/sold-out/over-stock lines, confirm once + retry, reject never moving
   stock, no oversell under competing confirms, publish/stale-revision/ownership/
   bounds, multi-shop isolation, and `supabase/seed.sql` matching the fixtures.
+- `tests/onboarding.test.ts` — onboarding validation (slug normalisation, E.164
+  phone, product bounds) plus real Postgres checks for `create_shop` and
+  `add_shop_item`: one shop per seller, repeat submits, a slug taken by another
+  seller, compatibility with pre-existing shops, generated item ids, revision
+  bumps, owner scoping, grants, and a public menu with no seller phone number.
+- `tests/signup-errors.test.ts` — sign-up error wording: a restricted recipient or
+  a failed confirmation send is reported as an email delivery gap this
+  deployment cannot bridge yet, never as an invalid address, alongside the
+  existing account, rate-limit, closed-signup, weak-password and fallback
+  mappings.
 
 The PGlite bootstrap lives in `tests/support/supabase-bootstrap.sql`; it is
 never applied to a hosted project. Tests use only fake credentials and a local
@@ -284,7 +345,7 @@ mock provider.
 Verified locally in this checkout:
 
 - `npm.cmd run typecheck` — clean.
-- `npm.cmd test` — 47/47 passing, including PGlite database tests.
+- `npm.cmd test` — 79/79 passing, including PGlite database tests.
 - `npm.cmd run build` — production build succeeds with all API routes.
 - Next.js 16.5.1 local docs were read before writing app code
   (`app/api-reference/file-conventions/route.md`, `functions/cookies.md`,

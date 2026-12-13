@@ -2,7 +2,7 @@ import type { ShopItem, ShopMenu } from "@/lib/contracts";
 
 /**
  * Live public menu access. There is deliberately no fixture fallback: if the
- * kitchen cannot answer, the buyer sees a retryable error instead of a menu
+ * shop cannot answer, the buyer sees a retryable error instead of a menu
  * that may no longer be true.
  */
 export type MenuFetchResult =
@@ -13,7 +13,7 @@ export type MenuFetchResult =
 const RETRY_MESSAGE =
   "We couldn't load this menu just now. Please try again in a moment.";
 const OFFLINE_MESSAGE =
-  "We couldn't reach this kitchen. Check your connection and try again.";
+  "We couldn't reach this shop. Check your connection and try again.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -95,7 +95,7 @@ export async function fetchShopMenu(
       kind: "error",
       message:
         response.status === 503
-          ? "This kitchen's menu is temporarily unavailable. Please try again shortly."
+          ? "This shop's menu is temporarily unavailable. Please try again shortly."
           : RETRY_MESSAGE,
     };
   }

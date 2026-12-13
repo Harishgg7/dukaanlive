@@ -2,7 +2,13 @@ import type { MenuProposal, OrderStatus, SellerOrder, ShopMenu } from "@/lib/con
 
 export type DashboardTab = "menu" | "orders";
 
-export type DashboardMode = "loading" | "live" | "fixture" | "unauthenticated" | "error";
+export type DashboardMode =
+  | "loading"
+  | "live"
+  | "fixture"
+  | "unauthenticated"
+  | "no_shop"
+  | "error";
 
 export type MenuItemDraft = {
   priceInput: string;
@@ -47,6 +53,7 @@ export type OrderFilter = "all" | OrderStatus;
 export type SellerApiResult<T> =
   | { kind: "ok"; data: T }
   | { kind: "unauthenticated" }
+  | { kind: "no_shop" }
   | { kind: "fixture_fallback"; reason: string }
   | { kind: "conflict"; code: string; message: string }
   | { kind: "error"; status: number; code: string; message: string };

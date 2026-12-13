@@ -72,8 +72,8 @@ export function OrderReceiptView({
                 Thank you, {buyerName}
               </h1>
               <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-[#d7e8dd]">
-                Your tiffin order for <strong className="font-semibold text-white">{shopName}</strong> is saved.
-                Send the pre-filled WhatsApp message below so the kitchen can confirm and prepare your meal.
+                Your order for <strong className="font-semibold text-white">{shopName}</strong> is saved.
+                Send the pre-filled WhatsApp message below so the shop can confirm and prepare your order.
               </p>
             </div>
 

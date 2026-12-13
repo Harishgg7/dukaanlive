@@ -134,6 +134,49 @@ function parseLines(value: unknown): OrderLine[] | null {
   return lines;
 }
 
+/** Strict read of the ShopMenu JSON returned by menu_json / publish_menu. */
+function parseMenuJson(value: unknown, errorCode = "invalid_menu_result"): ShopMenu {
+  if (
+    !isRecord(value) ||
+    typeof value.slug !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.revision !== "number" ||
+    !Array.isArray(value.items)
+  ) {
+    throw new Error(errorCode);
+  }
+
+  const items: ShopItem[] = [];
+  for (const entry of value.items) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.id !== "string" ||
+      typeof entry.name !== "string" ||
+      typeof entry.description !== "string" ||
+      typeof entry.pricePaise !== "number" ||
+      typeof entry.stock !== "number" ||
+      typeof entry.soldOut !== "boolean"
+    ) {
+      throw new Error(errorCode);
+    }
+    items.push({
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      pricePaise: entry.pricePaise,
+      stock: entry.stock,
+      soldOut: entry.soldOut,
+    });
+  }
+
+  return {
+    slug: value.slug,
+    name: value.name,
+    revision: value.revision,
+    items,
+  };
+}
+
 /** Fresh public menu for one shop, or null when the slug is unknown. */
 export async function getPublicMenu(slug: string): Promise<ShopMenu | null> {
   const client = createServiceClient();
@@ -254,6 +297,97 @@ export async function getSellerShop(userId: string): Promise<SellerShop | null> 
         ),
       ),
     ),
+  };
+}
+
+/** Slug of the first shop owned by the signed-in seller, or null. */
+export async function getSellerShopSlug(userId: string): Promise<string | null> {
+  const client = createServiceClient();
+  const { data, error } = await client
+    .from("shops")
+    .select("slug")
+    .eq("owner_user_id", userId)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!isRecord(data) || typeof data.slug !== "string") return null;
+  return data.slug;
+}
+
+export type CreateShopOutcome =
+  | { status: "created"; slug: string }
+  | { status: "existing"; slug: string }
+  | { status: "slug_taken" }
+  | { status: "invalid"; error: string };
+
+/**
+ * Creates the seller's first shop through the service-only RPC.
+ * A repeat submit returns the shop that already exists instead of a second one.
+ */
+export async function createShopForOwner(input: {
+  ownerUserId: string;
+  name: string;
+  slug: string;
+  phone: string;
+}): Promise<CreateShopOutcome> {
+  const client = createServiceClient();
+  const { data, error } = await client.rpc("create_shop", {
+    p_owner_user_id: input.ownerUserId,
+    p_name: input.name,
+    p_slug: input.slug,
+    p_phone: input.phone,
+  });
+  if (error) throw error;
+  if (!isRecord(data)) throw new Error("invalid_shop_result");
+
+  if (typeof data.error === "string") {
+    return { status: "invalid", error: data.error };
+  }
+  if (data.status === "slug_taken") return { status: "slug_taken" };
+  if (typeof data.slug !== "string") throw new Error("invalid_shop_result");
+  if (data.status === "existing") return { status: "existing", slug: data.slug };
+  if (data.status === "created") return { status: "created", slug: data.slug };
+  throw new Error("invalid_shop_result");
+}
+
+export type AddItemOutcome =
+  | { status: "ok"; itemId: string; menu: ShopMenu }
+  | { status: "not_found" }
+  | { status: "invalid"; error: string };
+
+/** Adds a product to an owned shop through the service-only RPC. */
+export async function addShopItem(input: {
+  shopSlug: string;
+  ownerUserId: string;
+  name: string;
+  description: string;
+  pricePaise: number;
+  stock: number;
+}): Promise<AddItemOutcome> {
+  const client = createServiceClient();
+  const { data, error } = await client.rpc("add_shop_item", {
+    p_shop_slug: input.shopSlug,
+    p_owner_user_id: input.ownerUserId,
+    p_name: input.name,
+    p_description: input.description,
+    p_price_paise: input.pricePaise,
+    p_stock: input.stock,
+  });
+  if (error) throw error;
+  if (!isRecord(data)) throw new Error("invalid_item_result");
+
+  if (typeof data.error === "string") {
+    return data.error === "not_found"
+      ? { status: "not_found" }
+      : { status: "invalid", error: data.error };
+  }
+  if (typeof data.itemId !== "string") throw new Error("invalid_item_result");
+
+  return {
+    status: "ok",
+    itemId: data.itemId,
+    menu: parseMenuJson(data.menu, "invalid_item_result"),
   };
 }
 
@@ -489,42 +623,5 @@ export async function publishMenu(
     }
   }
 
-  const menu = data.menu;
-  if (
-    !isRecord(menu) ||
-    typeof menu.slug !== "string" ||
-    typeof menu.name !== "string" ||
-    typeof menu.revision !== "number" ||
-    !Array.isArray(menu.items)
-  ) {
-    throw new Error("invalid_publish_result");
-  }
-
-  const items: ShopItem[] = [];
-  for (const entry of menu.items) {
-    if (
-      !isRecord(entry) ||
-      typeof entry.id !== "string" ||
-      typeof entry.name !== "string" ||
-      typeof entry.description !== "string" ||
-      typeof entry.pricePaise !== "number" ||
-      typeof entry.stock !== "number" ||
-      typeof entry.soldOut !== "boolean"
-    ) {
-      throw new Error("invalid_publish_result");
-    }
-    items.push({
-      id: entry.id,
-      name: entry.name,
-      description: entry.description,
-      pricePaise: entry.pricePaise,
-      stock: entry.stock,
-      soldOut: entry.soldOut,
-    });
-  }
-
-  return {
-    status: "ok",
-    menu: { slug: menu.slug, name: menu.name, revision: menu.revision, items },
-  };
+  return { status: "ok", menu: parseMenuJson(data.menu, "invalid_publish_result") };
 }

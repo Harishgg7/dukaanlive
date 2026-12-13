@@ -82,7 +82,7 @@ export function BasketSummary({
 
         {count === 0 ? (
           <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-            Nothing added yet. Choose a dish from today&apos;s menu.
+            Nothing added yet. Choose an item from today&apos;s menu.
           </p>
         ) : (
           <>

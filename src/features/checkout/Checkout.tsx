@@ -280,10 +280,10 @@ export function Checkout({
               id={headingId}
               className="mt-5 font-serif text-2xl font-semibold tracking-tight text-ink"
             >
-              Your tiffin basket is empty
+              Your basket is empty
             </h1>
             <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-ink-muted">
-              Add freshly cooked dishes from {shopName || "the shop"} to review your bill and place an order.
+              Add items from {shopName || "the shop"} to review your bill and place an order.
             </p>
             <button
               type="button"
@@ -340,7 +340,7 @@ export function Checkout({
             id={headingId}
             className="mt-1.5 font-serif text-3xl font-semibold tracking-tight text-ink sm:text-4xl"
           >
-            Complete your tiffin order
+            Complete your order
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
             Review your items, enter your flat details, and choose how you&apos;d like to pay.
@@ -378,7 +378,7 @@ export function Checkout({
                     Delivery details
                   </h2>
                   <p className="mt-1 text-xs text-ink-muted">
-                    Shared only with {shopName || "the kitchen"} so your meal reaches the right door.
+                    Shared only with {shopName || "the kitchen"} so your order reaches the right door.
                   </p>
                 </div>
 
@@ -509,7 +509,7 @@ export function Checkout({
                     Payment method
                   </h2>
                   <p className="mt-1 text-xs text-ink-muted">
-                    Choose how you prefer to settle once {shopName || "the shop"} confirms your tiffin.
+                    Choose how you prefer to settle once {shopName || "the shop"} confirms your order.
                   </p>
                 </div>
 
@@ -625,7 +625,7 @@ export function Checkout({
                         </span>
                       </span>
                       <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
-                        Hand cash directly when your tiffin arrives at your flat.
+                        Hand cash directly when your order arrives at your flat.
                       </span>
                     </span>
                   </label>
@@ -704,11 +704,11 @@ export function Checkout({
                 <div className="flex items-baseline justify-between gap-2 border-b border-line pb-4">
                   <div>
                     <h2 className="font-serif text-xl font-semibold text-ink">
-                      Your tiffin basket
+                      Your basket
                     </h2>
                     <p className="mt-0.5 text-xs text-ink-muted">
                       {summary.totalQuantity}{" "}
-                      {summary.totalQuantity === 1 ? "portion" : "portions"} from{" "}
+                      {summary.totalQuantity === 1 ? "item" : "items"} from{" "}
                       {shopName || shopSlug}
                     </p>
                   </div>

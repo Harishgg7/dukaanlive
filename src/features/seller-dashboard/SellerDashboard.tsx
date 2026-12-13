@@ -9,6 +9,7 @@ import type {
   PaymentStatus,
   SellerOrder,
   SellerShop,
+  ShopMenu,
 } from "@/lib/contracts";
 import { getFixtureSellerShop } from "@/lib/fixtures";
 
@@ -27,6 +28,7 @@ import {
 } from "./menuDraft";
 import { MenuReviewPanel } from "./MenuReviewPanel";
 import { OrdersPanel } from "./OrdersPanel";
+import { StorefrontShareCard } from "./StorefrontShareCard";
 import type {
   ConflictAlert,
   DashboardMode,
@@ -91,6 +93,8 @@ export function SellerDashboard() {
         }
       } else if (result.kind === "unauthenticated") {
         setMode("unauthenticated");
+      } else if (result.kind === "no_shop") {
+        setMode("no_shop");
       } else if (result.kind === "fixture_fallback") {
         const fixture = getFixtureSellerShop();
         setMode("fixture");
@@ -219,6 +223,20 @@ export function SellerDashboard() {
     setConflict(null);
   }
 
+  /**
+   * A new product bumps the menu revision on the server, so replace the menu
+   * and rebuild every draft from it. Adding is only offered while there are no
+   * unpublished draft changes, so nothing the seller typed is discarded.
+   */
+  function handleProductAdded(menu: ShopMenu) {
+    setShop((previous) => (previous ? { ...previous, menu } : previous));
+    setDrafts(createInitialDrafts(menu));
+    setProposalNotice(null);
+    setPublishError(null);
+    setPublishSuccess(null);
+    setConflict(null);
+  }
+
   async function handlePublish() {
     if (!shop || !evaluation.proposal) return;
 
@@ -273,6 +291,8 @@ export function SellerDashboard() {
       setPublishError(
         "The live publish endpoint is not configured yet. Refresh to switch to fixture mode.",
       );
+    } else if (result.kind === "no_shop") {
+      setMode("no_shop");
     } else {
       setPublishError(result.message);
     }
@@ -355,6 +375,8 @@ export function SellerDashboard() {
         [orderId]:
           "Live order endpoint is not configured yet. Refresh to use fixture mode.",
       }));
+    } else if (result.kind === "no_shop") {
+      setMode("no_shop");
     } else {
       setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
     }
@@ -407,6 +429,8 @@ export function SellerDashboard() {
         [orderId]:
           "Live order endpoint is not configured yet. Refresh to use fixture mode.",
       }));
+    } else if (result.kind === "no_shop") {
+      setMode("no_shop");
     } else {
       setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
     }
@@ -438,7 +462,7 @@ export function SellerDashboard() {
       <main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-10">
         <section className="w-full rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 shadow-[0_18px_48px_-20px_rgba(48,24,15,0.24)]">
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
-            DukaanLive · Kitchen Console
+            DukaanLive · Seller Console
           </p>
           <h1 className="mt-2.5 font-serif text-2xl font-semibold tracking-tight text-[#30180F]">
             Sign in required
@@ -460,12 +484,37 @@ export function SellerDashboard() {
     );
   }
 
+  if (mode === "no_shop") {
+    return (
+      <main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-10">
+        <section className="w-full rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 shadow-[0_18px_48px_-20px_rgba(48,24,15,0.24)]">
+          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
+            DukaanLive · Seller Console
+          </p>
+          <h1 className="mt-2.5 font-serif text-2xl font-semibold tracking-tight text-[#30180F]">
+            Set up your shop
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#68412D]">
+            This account is signed in but does not have a shop yet. Add your
+            business name, shop link and WhatsApp number to start selling.
+          </p>
+          <Link
+            href="/seller/setup"
+            className="mt-6 inline-flex min-h-12 items-center justify-center rounded-2xl bg-[#30180F] px-6 py-3 text-sm font-semibold text-[#FFF6E9] no-underline shadow-sm transition-colors hover:bg-[#68412D]"
+          >
+            Set up my shop
+          </Link>
+        </section>
+      </main>
+    );
+  }
+
   if (mode === "error" || !shop) {
     return (
       <main className="mx-auto flex min-h-dvh w-full max-w-md items-center px-4 py-10">
         <section className="w-full rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 shadow-[0_18px_48px_-20px_rgba(48,24,15,0.24)]">
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
-            DukaanLive · Kitchen Console
+            DukaanLive · Seller Console
           </p>
           <h1 className="mt-2.5 font-serif text-2xl font-semibold tracking-tight text-[#30180F]">
             Could not load dashboard
@@ -509,7 +558,7 @@ export function SellerDashboard() {
                   aria-hidden="true"
                 />
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
-                  DukaanLive Kitchen
+                  DukaanLive Seller
                 </p>
               </div>
               <h1 className="mt-1.5 truncate font-serif text-2xl font-semibold tracking-tight text-[#FFF6E9]">
@@ -517,7 +566,7 @@ export function SellerDashboard() {
               </h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#E8D5B9]">
                 <span className="font-mono text-[11px] opacity-90">
-                  /{shop.menu.slug}
+                  /s/{shop.menu.slug}
                 </span>
                 <span aria-hidden="true" className="text-[#C58B45]">
                   •
@@ -584,6 +633,8 @@ export function SellerDashboard() {
           </div>
         ) : null}
       </header>
+
+      <StorefrontShareCard slug={shop.menu.slug} name={shop.menu.name} />
 
       {loadError ? (
         <p
@@ -654,6 +705,7 @@ export function SellerDashboard() {
             onDiscardAllDrafts={handleDiscardAllDrafts}
             onPublish={() => void handlePublish()}
             onRefresh={() => void loadShop({ isRefresh: true })}
+            onProductAdded={handleProductAdded}
           />
         ) : (
           <OrdersPanel

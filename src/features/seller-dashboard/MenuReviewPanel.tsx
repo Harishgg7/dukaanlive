@@ -8,6 +8,7 @@ import { getFixtureProposal } from "@/lib/fixtures";
 import { formatPaise } from "@/lib/money";
 import { MAX_PROPOSAL_CHANGES, MAX_STOCK } from "@/lib/validation";
 
+import { AddProductPanel } from "./AddProductPanel";
 import { parseRupeesToPaise, parseStockInput } from "./menuDraft";
 import type {
   ConflictAlert,
@@ -33,6 +34,7 @@ export type MenuReviewPanelProps = {
   onDiscardAllDrafts: () => void;
   onPublish: () => void;
   onRefresh: () => void;
+  onProductAdded: (menu: ShopMenu) => void;
 };
 
 function DishMonogram({ name, soldOut }: { name: string; soldOut: boolean }) {
@@ -142,7 +144,7 @@ function MenuItemEditorCard({
         </span>
         <span className="h-3 w-px bg-[#E8D5B9]" aria-hidden="true" />
         <span>
-          Live portions{" "}
+          Live stock{" "}
           <strong className="ml-1 font-semibold tabular-nums text-[#30180F]">
             {item.stock}
           </strong>
@@ -205,7 +207,7 @@ function MenuItemEditorCard({
               htmlFor={stockId}
               className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
             >
-              Portions / Stock
+              Stock available
             </label>
             {stockChanged ? (
               <span className="text-[11px] font-semibold text-[#C58B45]">
@@ -339,10 +341,18 @@ export function MenuReviewPanel({
   onDiscardAllDrafts,
   onPublish,
   onRefresh,
+  onProductAdded,
 }: MenuReviewPanelProps) {
   const headingId = useId();
   const hasDraftChanges = evaluation.changedItems.length > 0;
   const canPublish = Boolean(evaluation.proposal) && !publishing && !refreshing;
+  const addProductBlockedReason = isFixtureMode
+    ? "Adding products needs the live backend. This preview cannot save."
+    : publishing
+      ? "Publishing your changes. Add a product once that finishes."
+      : hasDraftChanges
+        ? "You have unpublished menu changes. Publish or discard them first, so adding a product cannot make your draft stale."
+        : null;
 
   function loadFixtureDraft() {
     const sample = getFixtureProposal();
@@ -402,6 +412,12 @@ export function MenuReviewPanel({
         </div>
       ) : null}
 
+      <AddProductPanel
+        shopSlug={menu.slug}
+        disabledReason={addProductBlockedReason}
+        onAdded={onProductAdded}
+      />
+
       <div className="rounded-3xl border border-[#E8D5B9] bg-[#E8D5B9]/30 p-1.5">
         <MenuInput shopSlug={menu.slug} onProposal={onProposal} />
       </div>
@@ -423,7 +439,7 @@ export function MenuReviewPanel({
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#C58B45]">
-              Daily Tiffin Board
+              Your catalog
             </p>
             <h2
               id={headingId}
@@ -432,7 +448,7 @@ export function MenuReviewPanel({
               Published menu
             </h2>
             <p className="text-xs text-[#68412D]">
-              {menu.items.length} {menu.items.length === 1 ? "dish" : "dishes"} ·
+              {menu.items.length} {menu.items.length === 1 ? "item" : "items"} ·
               Revision {menu.revision}
             </p>
           </div>
@@ -459,7 +475,7 @@ export function MenuReviewPanel({
                 />
                 <h3 className="font-serif text-base font-semibold text-[#30180F]">
                   Ready to publish ({evaluation.changedItems.length}{" "}
-                  {evaluation.changedItems.length === 1 ? "dish" : "dishes"})
+                  {evaluation.changedItems.length === 1 ? "item" : "items"})
                 </h3>
               </div>
               <span className="rounded-full border border-[#E8D5B9] bg-[#FFFDF9] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#68412D]">
@@ -521,8 +537,15 @@ export function MenuReviewPanel({
         ) : null}
 
         {menu.items.length === 0 ? (
-          <div className="rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-7 text-center text-sm text-[#68412D]">
-            No menu items are published for this shop yet.
+          <div className="rounded-3xl border border-dashed border-[#C58B45]/50 bg-[#FFFDF9] p-7 text-center">
+            <p className="font-serif text-lg font-semibold text-[#30180F]">
+              Your shop is live but empty
+            </p>
+            <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[#68412D]">
+              Add your first product above. Buyers see it on{" "}
+              <span className="font-mono text-xs">/s/{menu.slug}</span> as soon as
+              it is saved.
+            </p>
           </div>
         ) : (
           <ul className="space-y-4">

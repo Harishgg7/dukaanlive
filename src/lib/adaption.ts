@@ -43,7 +43,7 @@ export class MenuAiUnavailableError extends Error {
 
 const MAX_EVIDENCE_FIELD = 120;
 
-const SYSTEM_INSTRUCTIONS = `You convert a neighbourhood tiffin seller's note into a strict menu patch.
+const SYSTEM_INSTRUCTIONS = `You convert a small local business seller's note (for example a tiffin kitchen, home baker or local shop) into a strict menu patch.
 Reply with ONLY a JSON object of this exact shape:
 {"revision": <integer>, "changes": [{"itemId": <string>, "pricePaise"?: <integer>, "stock"?: <integer>, "soldOut"?: <boolean>}]}
 Rules:

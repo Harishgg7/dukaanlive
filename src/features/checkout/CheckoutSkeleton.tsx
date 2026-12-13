@@ -9,7 +9,7 @@ type CheckoutSkeletonProps = {
  * transitions, preserving spatial stability across mobile and desktop viewports.
  */
 export function CheckoutSkeleton({
-  label = "Confirming your order with the kitchen…",
+  label = "Confirming your order with the shop…",
 }: CheckoutSkeletonProps): ReactElement {
   return (
     <div

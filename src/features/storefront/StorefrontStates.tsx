@@ -49,14 +49,14 @@ export function StorefrontNotFound({
           <TiffinMark className="h-9 w-9 opacity-80" />
         </span>
         <h1 className="mt-5 font-serif text-3xl font-semibold tracking-tight text-ink">
-          This kitchen isn&apos;t here
+          This shop isn&apos;t here
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-ink-muted">
           No shop was found at{" "}
           <code className="break-all rounded bg-cream px-1.5 py-0.5 text-ink">
             /s/{shopSlug}
           </code>
-          . Check the link you were sent, or ask the kitchen for a fresh one.
+          . Check the link you were sent, or ask the shop for a fresh one.
         </p>
         <Link
           href="/"

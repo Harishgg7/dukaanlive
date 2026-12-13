@@ -60,7 +60,7 @@ describe("storefront cart rules", () => {
     let state = addTimes(emptyState(), lemonRice, 12);
 
     assert.equal(quantityOf(state.cart, "lemon-rice"), 8);
-    assert.match(state.notice ?? "", /Only 8 portions of Lemon Rice left today/);
+    assert.match(state.notice ?? "", /Only 8 items of Lemon Rice left today/);
 
     const dosa = dish({ id: "dosa", name: "Dosa", stock: 50 });
     state = addTimes(emptyState(), dosa, 20);
@@ -80,7 +80,7 @@ describe("storefront cart rules", () => {
 
     assert.equal(cartCount(state.cart), MAX_ORDER_QUANTITY);
     assert.equal(quantityOf(state.cart, "idli"), 0);
-    assert.match(state.notice ?? "", /limited to 20 portions/);
+    assert.match(state.notice ?? "", /limited to 20 items/);
   });
 
   it("caps the number of distinct lines at the shared order limit", () => {
@@ -99,7 +99,7 @@ describe("storefront cart rules", () => {
 
     assert.equal(state.cart.length, MAX_ORDER_LINES);
     assert.equal(quantityOf(state.cart, "one-more"), 0);
-    assert.match(state.notice ?? "", /10 different dishes/);
+    assert.match(state.notice ?? "", /10 different items/);
   });
 
   it("decrements and removes a line at zero", () => {
@@ -349,7 +349,7 @@ describe("storefront menu request", () => {
         const result = await fetchShopMenu("meenas-tiffin");
         assert.equal(result.kind, "error");
         if (result.kind === "error") {
-          assert.match(result.message, /couldn't reach this kitchen/);
+          assert.match(result.message, /couldn't reach this shop/);
         }
       },
     );

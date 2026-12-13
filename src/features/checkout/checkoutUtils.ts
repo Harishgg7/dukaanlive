@@ -167,7 +167,7 @@ export function buildCartSummary(
 
   let cartBlockingReason: string | null = null;
   if (lines.length === 0) {
-    cartBlockingReason = "Your tiffin basket is empty. Add items from the menu to continue.";
+    cartBlockingReason = "Your basket is empty. Add items from the menu to continue.";
   } else if (hasMissingItems) {
     cartBlockingReason =
       "One or more items in your basket are no longer on this menu. Return to the menu to update your order.";
@@ -177,7 +177,7 @@ export function buildCartSummary(
   } else if (lines.length > MAX_ORDER_LINES) {
     cartBlockingReason = `You can order at most ${MAX_ORDER_LINES} distinct items per order.`;
   } else if (hasQuantityLimitError) {
-    cartBlockingReason = `Orders are limited to ${MAX_LINE_QUANTITY} portions per dish and ${MAX_ORDER_QUANTITY} portions total.`;
+    cartBlockingReason = `Orders are limited to ${MAX_LINE_QUANTITY} items per product and ${MAX_ORDER_QUANTITY} items total.`;
   }
 
   return {
@@ -209,7 +209,7 @@ export function validateCheckoutFields(input: {
 
   const trimmedName = input.buyerName.trim();
   if (trimmedName.length === 0) {
-    errors.buyerName = "Please enter your name so the kitchen knows who ordered.";
+    errors.buyerName = "Please enter your name so the shop knows who ordered.";
   } else if (trimmedName.length > MAX_BUYER_NAME) {
     errors.buyerName = `Name must be ${MAX_BUYER_NAME} characters or fewer.`;
   }
@@ -274,9 +274,9 @@ export function mapCheckoutApiError(
   if (status === 409) {
     if (code === "insufficient_stock") {
       return {
-        title: "Fresh portions just ran low",
+        title: "Stock just ran low",
         message:
-          "One or more dishes no longer have enough stock left for this quantity. Your details are saved—head back to the menu to adjust your basket.",
+          "One or more items no longer have enough stock left for this quantity. Your details are saved—head back to the menu to adjust your basket.",
         status,
         code,
         canRetry: false,
@@ -325,7 +325,7 @@ export function mapCheckoutApiError(
     return {
       title: "Ordering service temporarily unavailable",
       message:
-        "The kitchen's order service is not configured or is momentarily offline. Your basket and form details are preserved—please retry shortly.",
+        "The shop's order service is not configured or is momentarily offline. Your basket and form details are preserved—please retry shortly.",
       status,
       code,
       canRetry: true,
