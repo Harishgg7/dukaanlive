@@ -34,7 +34,7 @@ export const initialStorefrontState: StorefrontState = {
   priceChangedIds: [],
 };
 
-/** Highest quantity a single dish may reach: its stock, capped by the API limit. */
+/** Highest quantity a single item may reach: its stock, capped by the API limit. */
 export function itemLimit(item: ShopItem): number {
   if (item.soldOut || item.stock <= 0) return 0;
   return Math.min(item.stock, MAX_LINE_QUANTITY);
@@ -83,7 +83,7 @@ function joinNames(names: string[]): string {
 }
 
 /**
- * Merges the cart with a freshly fetched menu: drops dishes that disappeared
+ * Merges the cart with a freshly fetched menu: drops items that disappeared
  * or sold out, trims quantities to live stock and shared limits, and reports
  * price changes so the buyer sees what moved.
  */
@@ -149,7 +149,7 @@ function reconcileCart(
     notes.push(`${joinNames(removed)} ${removed.length === 1 ? "is" : "are"} no longer available.`);
   }
   if (reduced.length > 0) {
-    notes.push(`Adjusted ${joinNames(reduced)} to today's available portions.`);
+    notes.push(`Adjusted ${joinNames(reduced)} to today's available stock.`);
   }
   if (priceChanges.length > 0) {
     notes.push(priceChanges.join(" "));
@@ -179,20 +179,20 @@ export function storefrontReducer(
           ...state,
           notice:
             limit < MAX_LINE_QUANTITY
-              ? `Only ${limit} ${limit === 1 ? "portion" : "portions"} of ${action.item.name} left today.`
+              ? `Only ${limit} ${limit === 1 ? "item" : "items"} of ${action.item.name} left today.`
               : `You can add up to ${MAX_LINE_QUANTITY} of ${action.item.name} per order.`,
         };
       }
       if (cartCount(state.cart) >= MAX_ORDER_QUANTITY) {
         return {
           ...state,
-          notice: `Orders are limited to ${MAX_ORDER_QUANTITY} portions in total.`,
+          notice: `Orders are limited to ${MAX_ORDER_QUANTITY} items in total.`,
         };
       }
       if (current === 0 && state.cart.length >= MAX_ORDER_LINES) {
         return {
           ...state,
-          notice: `Orders are limited to ${MAX_ORDER_LINES} different dishes.`,
+          notice: `Orders are limited to ${MAX_ORDER_LINES} different items.`,
         };
       }
 

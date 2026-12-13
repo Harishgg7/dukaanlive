@@ -11,7 +11,9 @@ export async function GET() {
 
   try {
     const shop = await getSellerShop(guard.userId);
-    if (!shop) return jsonError(404, "not_found");
+    // A signed-in account with no shop yet is not an error: the dashboard sends
+    // it to /seller/setup instead of showing a fixture menu it does not own.
+    if (!shop) return jsonError(404, "no_shop");
     return jsonOk(shop);
   } catch (error) {
     return apiErrorResponse(error);

@@ -34,6 +34,18 @@ function friendlySellerError(code: string, status: number): string {
       return "Request blocked for security. Reload this page from your shop URL and try again.";
     case "not_found":
       return "Shop or order was not found for your account.";
+    case "no_shop":
+      return "This account has no shop yet. Finish shop setup first.";
+    case "name_invalid":
+      return "Enter a product name of up to 80 characters.";
+    case "description_invalid":
+      return "Keep the description under 280 characters.";
+    case "price_invalid":
+      return "Enter a price between ₹1 and ₹10,000.";
+    case "stock_invalid":
+      return "Enter a whole stock number from 0 to 10,000.";
+    case "item_id_failed":
+      return "The product could not be added just now. Please try again.";
     case "supabase_unconfigured":
       return "Live backend is not configured yet.";
     case "service_unavailable":
@@ -103,6 +115,10 @@ export async function fetchSellerShop(): Promise<SellerApiResult<SellerShop>> {
 
     if (response.status === 401) {
       return { kind: "unauthenticated" };
+    }
+
+    if (response.status === 404 && extractErrorCode(data) === "no_shop") {
+      return { kind: "no_shop" };
     }
 
     // Endpoint not deployed yet (non-JSON 404) or Supabase env vars not configured yet.
@@ -275,6 +291,77 @@ export async function patchSellerOrder(
       status: 0,
       code: "network_error",
       message: "Could not update the order. Check your connection and try again.",
+    };
+  }
+}
+
+/**
+ * POST /api/seller/[shopSlug]/items -> ShopMenu
+ *
+ * Adds one product. The server generates the item id and bumps the menu
+ * revision, so the returned menu replaces the local one and any draft map is
+ * rebuilt from it.
+ */
+export async function addShopProduct(
+  shopSlug: string,
+  input: {
+    name: string;
+    description: string;
+    pricePaise: number;
+    stock: number;
+  },
+): Promise<SellerApiResult<ShopMenu>> {
+  try {
+    const response = await fetch(
+      `/api/seller/${encodeURIComponent(shopSlug)}/items`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(input),
+      },
+    );
+
+    const { isJson, data } = await readJsonSafe(response);
+
+    if (response.status === 401) {
+      return { kind: "unauthenticated" };
+    }
+
+    if (response.status === 404 && !isJson) {
+      return { kind: "fixture_fallback", reason: "endpoint_missing" };
+    }
+
+    const code = extractErrorCode(data);
+    if (response.status === 503 && code === "supabase_unconfigured") {
+      return { kind: "fixture_fallback", reason: "supabase_unconfigured" };
+    }
+
+    if (!response.ok) {
+      return {
+        kind: "error",
+        status: response.status,
+        code,
+        message: friendlySellerError(code, response.status),
+      };
+    }
+
+    if (!isShopMenu(data)) {
+      return {
+        kind: "error",
+        status: 500,
+        code: "invalid_response",
+        message: "Received an unexpected catalog response from the server.",
+      };
+    }
+
+    return { kind: "ok", data };
+  } catch {
+    return {
+      kind: "error",
+      status: 0,
+      code: "network_error",
+      message: "Could not add the product. Check your connection and try again.",
     };
   }
 }

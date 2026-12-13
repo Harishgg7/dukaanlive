@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { PGlite } from "@electric-sql/pglite";
@@ -19,12 +19,13 @@ export async function createTestDatabase(): Promise<PGlite> {
   await db.exec(
     readFileSync(join(ROOT, "tests", "support", "supabase-bootstrap.sql"), "utf8"),
   );
-  await db.exec(
-    readFileSync(
-      join(ROOT, "supabase", "migrations", "20260210000000_core.sql"),
-      "utf8",
-    ),
-  );
+  const migrationsDir = join(ROOT, "supabase", "migrations");
+  const migrations = readdirSync(migrationsDir)
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  for (const migration of migrations) {
+    await db.exec(readFileSync(join(migrationsDir, migration), "utf8"));
+  }
   return db;
 }
 

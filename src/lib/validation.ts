@@ -24,6 +24,13 @@ export const MAX_PROPOSAL_CHANGES = 20;
 export const MIN_PRICE_PAISE = 100;
 export const MAX_PRICE_PAISE = 1_000_000;
 export const MAX_STOCK = 10_000;
+export const MAX_SHOP_NAME = 80;
+export const MAX_SHOP_SLUG = 40;
+export const MAX_ITEM_NAME = 80;
+export const MAX_ITEM_DESCRIPTION = 280;
+export const MAX_EMAIL = 254;
+export const MIN_PASSWORD = 8;
+export const MAX_PASSWORD = 72;
 
 export const PAYMENT_METHODS: readonly PaymentMethod[] = ["upi", "cod"];
 export const PAYMENT_STATUSES: readonly PaymentStatus[] = ["unpaid", "paid"];
@@ -58,6 +65,102 @@ export function isUuid(value: unknown): value is string {
 
 export function isShopSlug(value: unknown): value is string {
   return typeof value === "string" && SLUG_PATTERN.test(value);
+}
+
+/** E.164 phone number, e.g. +919876543210 (the schema stores this shape). */
+export function isE164Phone(value: unknown): value is string {
+  return typeof value === "string" && /^\+[1-9][0-9]{7,14}$/.test(value);
+}
+
+/** Lower-cases free text into the shop-slug alphabet and caps the length. */
+export function normalizeShopSlug(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, MAX_SHOP_SLUG)
+    .replace(/-+$/, "");
+}
+
+/** A readable starting slug for a business name; the seller can edit it. */
+export function suggestShopSlug(name: string): string {
+  return normalizeShopSlug(name);
+}
+
+/** Strips spaces, dashes, dots and brackets people type into phone fields. */
+export function normalizePhone(raw: string): string {
+  return raw.trim().replace(/[\s().-]/g, "");
+}
+
+/** A seller's shop details, as typed on /seller/setup. */
+export type ShopSetupInput = {
+  name: string;
+  slug: string;
+  phone: string;
+};
+
+/** Validates the shop setup form. The owner id never comes from this body. */
+export function parseShopSetupInput(value: unknown): ParseResult<ShopSetupInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  const name = trimmedString(value.name, 1, MAX_SHOP_NAME);
+  if (!name) return { ok: false, error: "name_invalid" };
+
+  const slug = normalizeShopSlug(typeof value.slug === "string" ? value.slug : "");
+  if (!isShopSlug(slug)) return { ok: false, error: "slug_invalid" };
+
+  const phone = normalizePhone(typeof value.phone === "string" ? value.phone : "");
+  if (!isE164Phone(phone)) return { ok: false, error: "phone_invalid" };
+
+  return { ok: true, value: { name, slug, phone } };
+}
+
+/** A new catalog product, as typed on the seller dashboard. */
+export type NewProductInput = {
+  name: string;
+  description: string;
+  pricePaise: number;
+  stock: number;
+};
+
+/** Validates POST /api/seller/[shopSlug]/items. */
+export function parseNewProductInput(value: unknown): ParseResult<NewProductInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  const name = trimmedString(value.name, 1, MAX_ITEM_NAME);
+  if (!name) return { ok: false, error: "name_invalid" };
+
+  let description = "";
+  if (value.description !== undefined && value.description !== null) {
+    if (typeof value.description !== "string") {
+      return { ok: false, error: "description_invalid" };
+    }
+    description = value.description.trim();
+    if (description.length > MAX_ITEM_DESCRIPTION) {
+      return { ok: false, error: "description_invalid" };
+    }
+  }
+
+  if (!isIntInRange(value.pricePaise, MIN_PRICE_PAISE, MAX_PRICE_PAISE)) {
+    return { ok: false, error: "price_invalid" };
+  }
+
+  if (!isIntInRange(value.stock, 0, MAX_STOCK)) {
+    return { ok: false, error: "stock_invalid" };
+  }
+
+  return {
+    ok: true,
+    value: { name, description, pricePaise: value.pricePaise, stock: value.stock },
+  };
+}
+
+/** Email shape check used by the sign-up form. Deliberately simple and local. */
+export function isEmailAddress(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length < 3 || trimmed.length > MAX_EMAIL) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
 /** Validates a full checkout body. Unknown extra keys are ignored. */

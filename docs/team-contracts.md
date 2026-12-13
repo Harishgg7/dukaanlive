@@ -135,6 +135,7 @@ Base: same origin. Error bodies are always `{ "error": string }`.
 | GET | `/api/seller` | – | `SellerShop` for the first owned shop |
 | POST | `/api/seller/[shopSlug]/proposals` | `{ text: string }` | `MenuProposal` |
 | POST | `/api/seller/[shopSlug]/publish` | `MenuProposal` | `ShopMenu` |
+| POST | `/api/seller/[shopSlug]/items` | `{ name; description?; pricePaise; stock }` | `ShopMenu` (201) |
 | PATCH | `/api/seller/[shopSlug]/orders/[orderId]` | `{ action: "confirm" \| "reject" }` or `{ paymentStatus: "paid" \| "unpaid" }` | `SellerOrder` |
 
 Statuses:
@@ -195,6 +196,26 @@ the public menu or the seller API.
   installed `@supabase/ssr` cookie adapter, then uses a separate server-only
   service client for database work. The browser never sees the secret key.
 - Seller screens should call the API with `credentials: "same-origin"`.
+
+## Self-serve onboarding (added after the foundation commit)
+
+`src/lib/contracts.ts` is unchanged. The onboarding surface is additive:
+
+| Route | Kind | Purpose |
+| --- | --- | --- |
+| `/seller/sign-up` | public page + server action | Supabase email/password sign-up, check-your-email state |
+| `/auth/callback` | route handler | fixed same-origin PKCE exchange, always ends at `/seller` |
+| `/seller/setup` | authenticated page + server action | business name, shop link and E.164 WhatsApp number for an account with no shop |
+
+- `/seller` redirects a signed-out visitor to `/seller/sign-in`, an account
+  without a shop to `/seller/setup`, and a seller with a shop to the dashboard.
+- The owner id comes only from the verified session. `create_shop` and
+  `add_shop_item` are service-role-only RPCs in
+  `supabase/migrations/20260211000000_seller_onboarding.sql`; both keep the
+  existing per-shop advisory-lock and ownership rules, and `add_shop_item`
+  bumps the menu revision exactly like publish.
+- Adding a product is offered only while there are no unpublished draft
+  changes, so a revision bump can never silently discard a seller's edits.
 
 ## Local development
 

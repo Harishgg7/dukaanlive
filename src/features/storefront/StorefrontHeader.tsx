@@ -87,8 +87,8 @@ export function ShopBanner({ menu }: { menu: ShopMenu }): ReactElement {
   const dishCount = menu.items.length;
   const countLabel =
     dishCount === 0
-      ? "No dishes listed right now"
-      : `${dishCount} ${dishCount === 1 ? "dish" : "dishes"} on today's menu`;
+      ? "No items listed right now"
+      : `${dishCount} ${dishCount === 1 ? "item" : "items"} on today's menu`;
 
   return (
     <section
@@ -111,7 +111,7 @@ export function ShopBanner({ menu }: { menu: ShopMenu }): ReactElement {
       <div className="relative flex items-center gap-3 px-5 py-6 sm:gap-6 sm:px-8 sm:py-8">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-brand-strong">
-            Home tiffin kitchen
+            Neighbourhood food shop
           </p>
           <h1
             id="shop-name"

@@ -5,7 +5,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "DukaanLive",
   description:
-    "Voice-first storefronts and a seller console for neighbourhood tiffin shops.",
+    "Voice-first storefronts and a seller console for neighbourhood food shops.",
 };
 
 export default function RootLayout({

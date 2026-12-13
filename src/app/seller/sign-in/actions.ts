@@ -41,6 +41,15 @@ export async function signInAction(
 
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
+    // Supabase refuses an unconfirmed account with this wording. Say what to do
+    // instead of implying the password was wrong.
+    if ((error.message ?? "").toLowerCase().includes("email not confirmed")) {
+      return {
+        error:
+          "Your email is not confirmed yet. Open the confirmation link we emailed you, then sign in again.",
+        code: "email_not_confirmed",
+      };
+    }
     return { error: "Those email and password details did not work." };
   }
 

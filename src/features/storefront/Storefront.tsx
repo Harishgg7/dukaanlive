@@ -233,7 +233,7 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                   </h2>
                   {view.status === "empty" ? (
                     <p className="mt-1 text-sm text-ink-muted">
-                      No dishes are listed right now.
+                      No items are listed right now.
                     </p>
                   ) : null}
                 </div>
@@ -313,10 +313,10 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
               {view.status === "empty" ? (
                 <div className="mt-5 rounded-card border border-line bg-card px-6 py-10 text-center">
                   <p className="font-serif text-xl font-semibold text-ink">
-                    No dishes listed right now
+                    This shop is getting ready
                   </p>
                   <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-ink-muted">
-                    There&apos;s nothing to order at the moment. Refresh to check
+                    The seller has not added products yet. Refresh to check
                     again.
                   </p>
                   <button

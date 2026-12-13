@@ -146,7 +146,7 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
           rows={3}
           maxLength={MAX_PROPOSAL_TEXT}
           aria-describedby={helpId}
-          placeholder="Dosa is sold out today. Lemon rice is now ₹65."
+          placeholder="The chocolate cake is sold out today. Veg puffs are now ₹25."
           className="w-full rounded-control border border-line bg-cream px-3 py-2 text-sm text-ink placeholder:text-ink-muted/70"
         />
         <p id={helpId} className="text-xs text-ink-muted">

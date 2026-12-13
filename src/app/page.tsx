@@ -5,9 +5,9 @@ import type { ReactElement } from "react";
 import { TiffinCarrierArt, TiffinMark } from "@/features/storefront/artwork";
 
 export const metadata: Metadata = {
-  title: "DukaanLive · Neighbourhood tiffin, ordered simply",
+  title: "DukaanLive · Neighbourhood food shops, ordered simply",
   description:
-    "See what a neighbourhood tiffin kitchen has cooked today, send your order as a WhatsApp message, and let sellers update the menu by voice or text.",
+    "Open a shop link for your tiffin kitchen, home bakes or small food business. Buyers order in a minute, and sellers update their catalog by voice or text.",
 };
 
 function MicIcon(): ReactElement {
@@ -80,40 +80,40 @@ export default function HomePage(): ReactElement {
         >
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand-strong">
-              Neighbourhood tiffin, made simple
+              For neighbourhood food sellers
             </p>
             <h1
               id="hero-title"
               className="mt-3 font-serif text-[2.4rem] font-semibold leading-[1.02] tracking-[-0.02em] text-ink sm:text-6xl lg:text-[4.2rem]"
             >
-              Home-cooked tiffins,{" "}
+              Your kitchen,{" "}
               <em className="italic text-brand-strong">
-                just around the corner.
+                open for orders tonight.
               </em>
             </h1>
             <p className="mt-5 max-w-md text-[0.975rem] leading-relaxed text-ink-muted sm:text-lg">
-              Choose your dishes from Meena’s Tiffin and request delivery to your
-              flat.
+              Tiffin kitchens, home bakers and small food shops: create a shop
+              link, add what is available today, and take orders without an app.
             </p>
 
             <div className="mt-7 flex flex-col gap-3 sm:mt-8 sm:max-w-md">
               <div className="flex flex-col gap-2">
                 <Link
-                  href="/s/meenas-tiffin"
+                  href="/seller/sign-up"
                   className="group inline-flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-brand px-5 py-3.5 text-base font-semibold text-white shadow-card transition hover:bg-brand-strong active:scale-[0.99]"
                 >
-                  <span>View today’s menu</span>
+                  <span>Create your shop</span>
                   <ArrowIcon />
                 </Link>
 
                 <p className="text-xs leading-relaxed text-ink-muted">
-                  This is a test kitchen. Use fictional details. The sample
-                  WhatsApp number cannot receive messages.
+                  Free to set up. Add products, share your link, and take orders
+                  on WhatsApp.
                 </p>
               </div>
 
               <Link
-                href="/seller"
+                href="/s/meenas-tiffin"
                 className="group inline-flex min-h-[3rem] w-full items-center gap-3 rounded-control border border-line bg-card px-4 py-3 transition hover:border-brand/30 hover:text-brand-strong"
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-strong">
@@ -121,13 +121,28 @@ export default function HomePage(): ReactElement {
                 </span>
                 <span className="min-w-0 text-left">
                   <span className="block text-sm font-semibold text-ink group-hover:text-brand-strong">
-                    Selling tiffins?
+                    See a fictional example shop
                   </span>
                   <span className="block text-xs text-ink-muted">
-                    Say or type today&apos;s menu
+                    Demo · Meena&apos;s Tiffin
                   </span>
                 </span>
               </Link>
+
+              <p className="text-xs leading-relaxed text-ink-muted">
+                The example is a test kitchen with fictional details; its sample
+                WhatsApp number cannot receive messages.
+              </p>
+
+              <p className="text-xs leading-relaxed text-ink-muted">
+                Already selling?{" "}
+                <Link
+                  href="/seller/sign-in"
+                  className="font-semibold text-brand-strong underline decoration-brand/40 underline-offset-4"
+                >
+                  Seller sign in
+                </Link>
+              </p>
             </div>
           </div>
 
@@ -151,7 +166,7 @@ export default function HomePage(): ReactElement {
               <TiffinCarrierArt className="h-40 w-40 drop-shadow-[0_14px_22px_rgba(140,63,5,0.18)] sm:h-52 sm:w-52 lg:h-60 lg:w-60" />
               <div className="mt-4 w-full border-t border-brand/15 pt-4 text-center">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-strong">
-                  Home tiffin kitchen
+                  Fictional demo shop
                 </p>
                 <p className="mt-1 font-serif text-xl font-semibold tracking-tight text-ink sm:text-2xl">
                   Meena&apos;s Tiffin
@@ -177,8 +192,8 @@ export default function HomePage(): ReactElement {
                 For buyers
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
-                Checkout saves a pending request. Review the WhatsApp draft and
-                tap Send yourself.
+                Pick a shop, add what is available today, and review the
+                WhatsApp draft before you send it.
               </p>
             </div>
             <div>
@@ -186,8 +201,8 @@ export default function HomePage(): ReactElement {
                 For sellers
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
-                Speak or type what changed in the kitchen. DukaanLive drafts the
-                update, you review every line, then publish it to the menu.
+                Add a product, or speak and type what changed. You review every
+                line, then publish it to your shop.
               </p>
             </div>
           </div>

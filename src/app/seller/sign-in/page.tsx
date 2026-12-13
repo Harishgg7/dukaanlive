@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useEffect, useActionState, useState } from "react";
 
 import { TiffinMark } from "@/features/storefront/artwork";
 
@@ -12,6 +12,18 @@ const initialState: SignInState = null;
 
 export default function SellerSignInPage() {
   const [state, formAction, pending] = useActionState(signInAction, initialState);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // The auth callback redirects here when a PKCE confirmation could not finish
+  // in this browser. Read it on the client so the page stays static.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("notice") === "confirm_failed") {
+      setNotice(
+        "We could not finish that email confirmation in this browser. If you already confirmed your email, sign in below. Otherwise open the confirmation link in the browser you signed up with.",
+      );
+    }
+  }, []);
 
   return (
     <main className="min-h-dvh bg-cream text-ink">
@@ -35,8 +47,17 @@ export default function SellerSignInPage() {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-ink-muted">
             Sign in to see today&apos;s orders and publish menu updates for your
-            kitchen.
+            shop.
           </p>
+
+          {notice ? (
+            <p
+              role="status"
+              className="mt-4 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-sm text-ink"
+            >
+              {notice}
+            </p>
+          ) : null}
 
           <form action={formAction} className="mt-6 space-y-4">
             <div>
@@ -73,6 +94,18 @@ export default function SellerSignInPage() {
                   {state.error}
                 </p>
               ) : null}
+              {state?.code === "email_not_confirmed" ? (
+                <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+                  Need a fresh link?{" "}
+                  <Link
+                    href="/seller/sign-up"
+                    className="font-semibold text-brand-strong underline decoration-brand/40 underline-offset-4"
+                  >
+                    Enter your email again
+                  </Link>{" "}
+                  and we will send a new confirmation message.
+                </p>
+              ) : null}
             </div>
 
             <button
@@ -85,8 +118,14 @@ export default function SellerSignInPage() {
           </form>
 
           <p className="mt-6 border-t border-line/80 pt-4 text-xs leading-relaxed text-ink-muted">
-            No seller account yet? Ask your DukaanLive contact to set one up for
-            your kitchen.
+            New to DukaanLive?{" "}
+            <Link
+              href="/seller/sign-up"
+              className="font-semibold text-brand-strong underline decoration-brand/40 underline-offset-4"
+            >
+              Create your shop
+            </Link>{" "}
+            — it takes a minute, and you can add products right after.
           </p>
         </div>
       </div>
