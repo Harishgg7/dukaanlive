@@ -1,115 +1,199 @@
-/**
- * Root placeholder for the DukaanLive core workstream.
- *
- * This is intentionally a project index, not product UI: the storefront,
- * checkout and seller dashboard screens belong to the teammate workstreams
- * (see docs/team-contracts.md). Replace or extend this page without worrying
- * about core contracts.
- */
+import type { Metadata } from "next";
+import Link from "next/link";
+import type { ReactElement } from "react";
 
-const surfaces = [
-  {
-    title: "Storefront",
-    owner: "Teammate 2",
-    path: "src/app/s/[shopSlug]/page.tsx · src/features/storefront/*",
-    detail: "Public menu for /s/meenas-tiffin, mounts the Checkout contract.",
-  },
-  {
-    title: "Checkout",
-    owner: "Teammate 3",
-    path: "src/features/checkout/Checkout.tsx",
-    detail: "Cart, buyer details, order persistence and the private receipt.",
-  },
-  {
-    title: "Seller dashboard",
-    owner: "Teammate 4",
-    path: "src/app/seller/page.tsx · src/features/seller-dashboard/*",
-    detail: "Orders, MenuInput review, manual edits and explicit publish.",
-  },
-  {
-    title: "Core platform",
-    owner: "Core (this workstream)",
-    path: "src/app/api · src/lib · supabase · src/features/menu-input",
-    detail: "Contracts, fixtures, Supabase schema, API routes and the Adaption adapter.",
-  },
-] as const;
+import { TiffinCarrierArt, TiffinMark } from "@/features/storefront/artwork";
 
-const endpoints = [
-  "GET  /api/shops/[shopSlug]",
-  "POST /api/shops/[shopSlug]/orders",
-  "GET  /api/seller",
-  "POST /api/seller/[shopSlug]/proposals",
-  "POST /api/seller/[shopSlug]/publish",
-  "PATCH /api/seller/[shopSlug]/orders/[orderId]",
-] as const;
+export const metadata: Metadata = {
+  title: "DukaanLive · Neighbourhood tiffin, ordered simply",
+  description:
+    "See what a neighbourhood tiffin kitchen has cooked today, send your order as a WhatsApp message, and let sellers update the menu by voice or text.",
+};
 
-export default function HomePage() {
+function MicIcon(): ReactElement {
   return (
-    <main className="page-shell py-12">
-      <p className="text-sm font-semibold uppercase tracking-[0.18em] text-brand">
-        DukaanLive
-      </p>
-      <h1 className="mt-3 max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl">
-        Core platform placeholder
-      </h1>
-      <p className="mt-4 max-w-2xl text-ink-muted">
-        The shared contracts, fictional fixtures, Supabase schema and HTTP API
-        are in place. Product screens are owned by the teammate workstreams and
-        are mounted on the routes listed below.
-      </p>
-
-      <section aria-labelledby="surfaces" className="mt-10">
-        <h2 id="surfaces" className="text-xl font-semibold">
-          Workstream map
-        </h2>
-        <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-          {surfaces.map((surface) => (
-            <li key={surface.title} className="surface p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                {surface.owner}
-              </p>
-              <h3 className="mt-1 text-lg font-semibold">{surface.title}</h3>
-              <p className="mt-2 text-sm text-ink-muted">{surface.detail}</p>
-              <code className="mt-3 block break-words rounded-control bg-cream px-3 py-2 text-xs text-ink-muted">
-                {surface.path}
-              </code>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section aria-labelledby="http" className="mt-10 grid gap-6 lg:grid-cols-2">
-        <div className="surface p-5">
-          <h2 id="http" className="text-xl font-semibold">
-            HTTP contract
-          </h2>
-          <ul className="mt-3 space-y-2 font-mono text-xs text-ink-muted">
-            {endpoints.map((endpoint) => (
-              <li key={endpoint} className="break-words">
-                {endpoint}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-4 text-sm text-ink-muted">
-            Errors are <code>{`{ error: string }`}</code>. Statuses: 400, 401,
-            404, 409, 503. Seller writes are same-origin only.
-          </p>
-        </div>
-
-        <div className="surface p-5">
-          <h2 className="text-xl font-semibold">Fixtures without credentials</h2>
-          <p className="mt-3 text-sm text-ink-muted">
-            Import <code>@/lib/fixtures</code> for Meena&apos;s Tiffin
-            (<code>meenas-tiffin</code>), Lemon Rice (₹60.00, 8 in stock), Dosa
-            (₹50.00, 6 in stock) and three fictional orders. Types live in{" "}
-            <code>@/lib/contracts</code>.
-          </p>
-          <p className="mt-3 text-sm text-ink-muted">
-            Seller sign-in: <code>/seller/sign-in</code> (Supabase Auth email +
-            password). Setup steps are in <code>README.md</code>.
-          </p>
-        </div>
-      </section>
-    </main>
+    <svg
+      viewBox="0 0 24 24"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+    </svg>
   );
 }
+
+function ArrowIcon(): ReactElement {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-5 w-5 shrink-0 transition-transform group-hover:translate-x-0.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M5 12h13M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+export default function HomePage(): ReactElement {
+  return (
+    <div className="min-h-dvh bg-cream text-ink">
+      <header className="border-b border-line/70">
+        <div className="mx-auto flex min-h-14 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <Link
+            href="/"
+            className="flex min-h-11 items-center gap-2 rounded-control focus-visible:outline-none"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand/15 bg-brand-soft">
+              <TiffinMark className="h-6 w-6" />
+            </span>
+            <span className="font-serif text-base font-semibold tracking-tight text-ink">
+              Dukaan<span className="text-brand">Live</span>
+            </span>
+          </Link>
+
+          <Link
+            href="/seller/sign-in"
+            className="inline-flex min-h-11 items-center px-1 text-sm font-semibold text-ink underline decoration-line decoration-1 underline-offset-4 transition hover:text-brand-strong hover:decoration-brand/40"
+          >
+            Seller sign in
+          </Link>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl px-4 pb-10 sm:px-6 sm:pb-14">
+        <section
+          aria-labelledby="hero-title"
+          className="grid gap-7 pt-7 sm:pt-10 lg:grid-cols-[minmax(0,1.04fr)_minmax(0,0.96fr)] lg:items-center lg:gap-12 lg:pt-16"
+        >
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brand-strong">
+              Neighbourhood tiffin, made simple
+            </p>
+            <h1
+              id="hero-title"
+              className="mt-3 font-serif text-[2.4rem] font-semibold leading-[1.02] tracking-[-0.02em] text-ink sm:text-6xl lg:text-[4.2rem]"
+            >
+              Home-cooked tiffins,{" "}
+              <em className="italic text-brand-strong">
+                just around the corner.
+              </em>
+            </h1>
+            <p className="mt-5 max-w-md text-[0.975rem] leading-relaxed text-ink-muted sm:text-lg">
+              Choose your dishes from Meena’s Tiffin and request delivery to your
+              flat.
+            </p>
+
+            <div className="mt-7 flex flex-col gap-3 sm:mt-8 sm:max-w-md">
+              <div className="flex flex-col gap-2">
+                <Link
+                  href="/s/meenas-tiffin"
+                  className="group inline-flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-brand px-5 py-3.5 text-base font-semibold text-white shadow-card transition hover:bg-brand-strong active:scale-[0.99]"
+                >
+                  <span>View today’s menu</span>
+                  <ArrowIcon />
+                </Link>
+
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  This is a test kitchen. Use fictional details. The sample
+                  WhatsApp number cannot receive messages.
+                </p>
+              </div>
+
+              <Link
+                href="/seller"
+                className="group inline-flex min-h-[3rem] w-full items-center gap-3 rounded-control border border-line bg-card px-4 py-3 transition hover:border-brand/30 hover:text-brand-strong"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-strong">
+                  <MicIcon />
+                </span>
+                <span className="min-w-0 text-left">
+                  <span className="block text-sm font-semibold text-ink group-hover:text-brand-strong">
+                    Selling tiffins?
+                  </span>
+                  <span className="block text-xs text-ink-muted">
+                    Say or type today&apos;s menu
+                  </span>
+                </span>
+              </Link>
+            </div>
+          </div>
+
+          <div
+            className="relative isolate overflow-hidden rounded-[1.75rem] border border-brand/10 bg-brand-soft"
+            style={{
+              backgroundImage:
+                "radial-gradient(125% 120% at 100% 0%, color-mix(in srgb, var(--color-brand) 16%, var(--color-brand-soft)) 0%, var(--color-brand-soft) 56%, color-mix(in srgb, var(--color-cream) 45%, var(--color-brand-soft)) 100%)",
+            }}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-60"
+              style={{
+                backgroundImage:
+                  "radial-gradient(rgba(140, 63, 5, 0.16) 1px, transparent 1px)",
+                backgroundSize: "16px 16px",
+              }}
+            />
+            <div className="relative flex flex-col items-center px-5 pb-5 pt-6 sm:px-7 sm:pb-7 sm:pt-8">
+              <TiffinCarrierArt className="h-40 w-40 drop-shadow-[0_14px_22px_rgba(140,63,5,0.18)] sm:h-52 sm:w-52 lg:h-60 lg:w-60" />
+              <div className="mt-4 w-full border-t border-brand/15 pt-4 text-center">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-strong">
+                  Home tiffin kitchen
+                </p>
+                <p className="mt-1 font-serif text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+                  Meena&apos;s Tiffin
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="how-it-works"
+          className="mt-12 border-t border-line/80 pt-8 sm:mt-16 lg:mt-20"
+        >
+          <h2
+            id="how-it-works"
+            className="font-serif text-2xl font-semibold tracking-tight text-ink sm:text-3xl"
+          >
+            How ordering works
+          </h2>
+          <div className="mt-6 grid gap-7 sm:grid-cols-2 sm:gap-10">
+            <div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-strong">
+                For buyers
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
+                Checkout saves a pending request. Review the WhatsApp draft and
+                tap Send yourself.
+              </p>
+            </div>
+            <div>
+              <h3 className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-strong">
+                For sellers
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
+                Speak or type what changed in the kitchen. DukaanLive drafts the
+                update, you review every line, then publish it to the menu.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
