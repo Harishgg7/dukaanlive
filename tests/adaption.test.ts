@@ -3,8 +3,9 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 
-import { MenuAiUnavailableError, proposeMenu } from "@/lib/adaption";
+import { draftProduct, MenuAiUnavailableError, proposeMenu } from "@/lib/adaption";
 import type { MenuProposal } from "@/lib/contracts";
+import type { ProductDraft } from "@/lib/validation";
 import { FIXTURE_MENU, FIXTURE_PROPOSAL } from "@/lib/fixtures";
 
 import { startMockAdaption, type MockProvider } from "./support/mock-adaption";
@@ -24,6 +25,7 @@ const evidenceLogName = "adaption-evidence-test.log";
 let provider: MockProvider;
 
 const NOTE = "Lemon rice is now 65 rupees and dosa is sold out";
+const PRODUCT_NOTE = "Masala dosa 65 rupees, 8 in stock";
 
 function completionResponse(content: string, extra: Record<string, unknown> = {}) {
   return {
@@ -217,5 +219,125 @@ describe("Adaption evidence log", () => {
     );
 
     await assert.rejects(readFile(evidencePath, "utf8"));
+  });
+});
+
+describe("Adaption product draft", () => {
+  it("prompts for exactly one product and returns validated details", async () => {
+    provider.respondWith(
+      completionResponse(
+        JSON.stringify({ name: "Masala dosa", pricePaise: 6500, stock: 8 }),
+      ),
+    );
+
+    const draft = await draftProduct({ text: PRODUCT_NOTE });
+
+    assert.deepEqual<ProductDraft>(draft, {
+      name: "Masala dosa",
+      pricePaise: 6500,
+      stock: 8,
+    });
+
+    const request = provider.requests.at(-1);
+    assert.ok(request);
+    assert.match(request.authorization ?? "", /^Bearer \S+$/);
+    assert.equal(request.contentType, "application/json");
+
+    const body = request.body as {
+      model: string;
+      response_format: { type: string };
+      messages: Array<{ role: string; content: string }>;
+    };
+    assert.equal(body.model, "glm-5.2");
+    assert.deepEqual(body.response_format, { type: "json_object" });
+
+    const system = body.messages[0]?.content ?? "";
+
+    assert.match(system, /exactly one product/i);
+    assert.match(system, /"name"/);
+    assert.match(system, /"pricePaise"/);
+    assert.match(system, /"stock"/);
+    assert.match(system, /null/);
+    assert.doesNotMatch(system, /Current revision/);
+    assert.equal(body.messages[1]?.content, PRODUCT_NOTE);
+  });
+
+  it("leaves missing details null instead of inventing them", async () => {
+    provider.respondWith(
+      completionResponse(
+        JSON.stringify({ name: "Samosa", pricePaise: null, stock: null }),
+      ),
+    );
+    assert.deepEqual(await draftProduct({ text: "Add samosa" }), {
+      name: "Samosa",
+      pricePaise: null,
+      stock: null,
+    });
+
+    provider.respondWith(
+      completionResponse(JSON.stringify({ name: null, pricePaise: null, stock: null })),
+    );
+    assert.deepEqual(await draftProduct({ text: "something nice" }), {
+      name: null,
+      pricePaise: null,
+      stock: null,
+    });
+  });
+
+  it("accepts a product draft wrapped in a code fence", async () => {
+    provider.respondWith(
+      completionResponse(
+        `\`\`\`json\n${JSON.stringify({
+          name: "Filter coffee",
+          pricePaise: 4550,
+          stock: 3,
+        })}\n\`\`\``,
+      ),
+    );
+    assert.deepEqual(await draftProduct({ text: "Filter coffee 45.50, 3 left" }), {
+      name: "Filter coffee",
+      pricePaise: 4550,
+      stock: 3,
+    });
+  });
+
+  it("rejects invented fields, wrong types and out-of-bounds values", async () => {
+    const cases: unknown[] = [
+      { name: "Dosa", pricePaise: 6500, stock: 8, description: "Crispy" },
+      { name: "Dosa", pricePaise: 6500, stock: 8, soldOut: false },
+      { name: "", pricePaise: 6500, stock: 8 },
+      { name: "Dosa", pricePaise: 65, stock: 8 },
+      { name: "Dosa", pricePaise: 6500.5, stock: 8 },
+      { name: "Dosa", pricePaise: "6500", stock: 8 },
+      { name: "Dosa", pricePaise: 6500, stock: -1 },
+      { name: "Dosa", pricePaise: 6500, stock: 10001 },
+      { name: "x".repeat(81), pricePaise: 6500, stock: 8 },
+      [],
+      null,
+    ];
+
+    for (const output of cases) {
+      provider.respondWith(invalidOutput(output));
+      await expectMenuAiError(
+        () => draftProduct({ text: PRODUCT_NOTE }),
+        "menu_ai_invalid",
+      );
+    }
+  });
+
+  it("reports a provider failure and a missing key", async () => {
+    provider.respondWith({ status: 500, body: { error: "provider down" } });
+    await expectMenuAiError(
+      () => draftProduct({ text: PRODUCT_NOTE }),
+      "menu_ai_failed",
+    );
+
+    delete process.env.ADAPTION_API_KEY;
+    const before = provider.requests.length;
+    await expectMenuAiError(
+      () => draftProduct({ text: PRODUCT_NOTE }),
+      "menu_ai_unconfigured",
+    );
+    assert.equal(provider.requests.length, before);
   });
 });

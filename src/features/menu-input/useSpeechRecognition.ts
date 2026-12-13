@@ -9,6 +9,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * browser's own speech engine (Chrome/Edge today); DukaanLive does not upload
  * audio to any cloud service and does not claim Tamil, Hindi or mixed-language
  * support. When the API is missing, the caller falls back to typed input.
+ *
+ * `onaudiostart` moves the phase from "starting" to "listening", so the UI can
+ * tell "Starting microphone" apart from "Listening — speak now". An error ends
+ * the session; nothing restarts on its own, and the seller can retry or type.
  */
 
 type SpeechAlternative = { transcript: string; confidence: number };
@@ -29,6 +33,7 @@ type SpeechRecognitionInstance = {
   start: () => void;
   stop: () => void;
   abort: () => void;
+  onaudiostart: (() => void) | null;
   onresult: ((event: SpeechResultEvent) => void) | null;
   onerror: ((event: SpeechErrorEvent) => void) | null;
   onend: (() => void) | null;
@@ -43,6 +48,9 @@ type SpeechWindow = Window & {
 
 export type SpeechSupport = "checking" | "available" | "unavailable";
 
+/** "starting" until the microphone opens, then "listening" until it ends. */
+export type SpeechPhase = "idle" | "starting" | "listening";
+
 function getConstructor(): SpeechRecognitionConstructor | null {
   if (typeof window === "undefined") return null;
   const speechWindow = window as SpeechWindow;
@@ -55,20 +63,22 @@ function messageForError(code: string): string | null {
       return null;
     case "not-allowed":
     case "service-not-allowed":
-      return "Microphone access was blocked. Allow it in your browser settings, or type your note instead.";
+      return "Microphone access is blocked in this browser. Allow the microphone for this site, or type the note instead.";
     case "no-speech":
-      return "No speech was heard. Try again, or type your note instead.";
+      return "No speech was heard. Check which microphone your browser is using, then retry and wait for “Listening” before speaking. You can also type the note.";
     case "audio-capture":
-      return "No microphone was found. Type your note instead.";
+      return "No microphone was found. Type the note instead.";
     case "network":
-      return "Browser voice input needs a network connection. Type your note instead.";
+      return "Browser voice input needs a network connection. Try again, or type the note instead.";
     default:
-      return "Voice input stopped. You can type your note instead.";
+      return "Voice input stopped before it heard anything. Press Speak and try again, or type the note instead.";
   }
 }
 
 export type SpeechRecognitionState = {
   support: SpeechSupport;
+  phase: SpeechPhase;
+  /** True while a session is starting or listening. */
   listening: boolean;
   interim: string;
   error: string | null;
@@ -81,25 +91,58 @@ export function useSpeechRecognition(
   onFinalTranscript: (transcript: string) => void,
 ): SpeechRecognitionState {
   const [support, setSupport] = useState<SpeechSupport>("checking");
-  const [listening, setListening] = useState(false);
+  const [phase, setPhase] = useState<SpeechPhase>("idle");
   const [interim, setInterim] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  /** Bumped when a session ends, so late engine events are ignored. */
+  const sessionRef = useRef(0);
   const transcriptHandlerRef = useRef(onFinalTranscript);
   transcriptHandlerRef.current = onFinalTranscript;
+
+  const detach = useCallback((recognition: SpeechRecognitionInstance) => {
+    recognition.onaudiostart = null;
+    recognition.onresult = null;
+    recognition.onerror = null;
+    recognition.onend = null;
+  }, []);
+
+  const abortCurrent = useCallback(() => {
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    if (!recognition) return;
+    detach(recognition);
+    try {
+      recognition.abort();
+    } catch {
+      // The engine may already have ended; nothing to clean up.
+    }
+  }, [detach]);
 
   useEffect(() => {
     setSupport(getConstructor() ? "available" : "unavailable");
     return () => {
-      recognitionRef.current?.abort();
-      recognitionRef.current = null;
+      sessionRef.current += 1;
+      abortCurrent();
     };
-  }, []);
+  }, [abortCurrent]);
 
   const stop = useCallback(() => {
-    recognitionRef.current?.stop();
-  }, []);
+    const recognition = recognitionRef.current;
+    setPhase("idle");
+    setInterim("");
+    if (!recognition) return;
+    recognition.onaudiostart = null;
+    try {
+      recognition.stop();
+    } catch {
+      // Some engines throw when stopped before audio starts; end locally.
+      sessionRef.current += 1;
+      recognitionRef.current = null;
+      detach(recognition);
+    }
+  }, [detach]);
 
   const start = useCallback(() => {
     const Constructor = getConstructor();
@@ -108,9 +151,13 @@ export function useSpeechRecognition(
       return;
     }
 
-    recognitionRef.current?.abort();
+    sessionRef.current += 1;
+    const session = sessionRef.current;
+    abortCurrent();
+
     setError(null);
     setInterim("");
+    setPhase("starting");
 
     const recognition = new Constructor();
     recognition.continuous = false;
@@ -121,7 +168,15 @@ export function useSpeechRecognition(
       recognition.lang = navigator.language;
     }
 
+    const isCurrent = () => sessionRef.current === session;
+
+    recognition.onaudiostart = () => {
+      if (!isCurrent()) return;
+      setPhase("listening");
+    };
+
     recognition.onresult = (event) => {
+      if (!isCurrent()) return;
       let finalText = "";
       let interimText = "";
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
@@ -143,28 +198,48 @@ export function useSpeechRecognition(
     };
 
     recognition.onerror = (event) => {
+      if (!isCurrent()) return;
       const message = messageForError(event.error);
       if (message) setError(message);
+      sessionRef.current += 1;
+      recognitionRef.current = null;
+      detach(recognition);
+      setPhase("idle");
+      setInterim("");
     };
 
     recognition.onend = () => {
-      setListening(false);
-      setInterim("");
+      if (!isCurrent()) return;
+      sessionRef.current += 1;
       recognitionRef.current = null;
+      detach(recognition);
+      setPhase("idle");
+      setInterim("");
     };
 
     recognitionRef.current = recognition;
-    setListening(true);
     try {
       recognition.start();
     } catch {
-      setListening(false);
+      if (!isCurrent()) return;
+      sessionRef.current += 1;
       recognitionRef.current = null;
-      setError("Voice input could not start. Type your note instead.");
+      detach(recognition);
+      setPhase("idle");
+      setError("Voice input could not start. Type the note instead.");
     }
-  }, []);
+  }, [abortCurrent, detach]);
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { support, listening, interim, error, start, stop, clearError };
+  return {
+    support,
+    phase,
+    listening: phase !== "idle",
+    interim,
+    error,
+    start,
+    stop,
+    clearError,
+  };
 }
