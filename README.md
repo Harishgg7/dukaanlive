@@ -331,6 +331,46 @@ The PGlite bootstrap lives in `tests/support/supabase-bootstrap.sql`; it is
 never applied to a hosted project. Tests use only fake credentials and a local
 mock provider.
 
+## Opt-in production smoke test
+
+`scripts/production-smoke.mjs` drives the deployed API end to end against a
+throwaway fictional shop. It is **not** part of `npm.cmd test`: one run makes
+real requests to the production deployment, one real Adaption call and real
+database writes, so run it deliberately.
+
+`.env.local` must hold the production project's `NEXT_PUBLIC_SUPABASE_URL`,
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` (the secret key
+creates and deletes the throwaway seller). The script refuses to start unless
+`NEXT_PUBLIC_SUPABASE_URL` is the production project URL, and the deployment
+itself needs `ADAPTION_API_KEY`, or the draft step answers `503`.
+
+```bash
+node --env-file=.env.local scripts/production-smoke.mjs --run-live
+```
+
+Without `--run-live` it prints usage and exits `2` before reading credentials or
+touching the network.
+
+One run uses only fictional data:
+
+1. Creates and signs in `dukaanlive-smoke-<random>@example.com`, then creates the
+   shop `smoke-bakery-<random>`: "Fictional Smoke Bakery", phone `+12025550142`.
+2. Adds "Chocolate Brownie" (₹120.00, stock 11) and "Lemon Tart" (₹150.00,
+   stock 4).
+3. Requests a live Adaption draft (brownie ₹130.00 and stock 8, tart sold out),
+   checks that the draft wrote nothing, then publishes it.
+4. Places one ₹260.00 UPI order for "Synthetic Smoke Buyer", flat `QA-204`,
+   checks the `wa.me` bill, replays the same idempotency key and asserts the
+   replay returns the same order.
+5. Confirms the order twice: stock moves exactly once (8 → 6), payment stays
+   unpaid, and the public menu exposes neither the buyer name nor the shop
+   phone.
+6. Deletes the shop (items and orders cascade) and the seller account in
+   `finally`, printing whether cleanup succeeded.
+
+A failing run still cleans up and exits non-zero; if cleanup itself fails, the
+shop slug is printed so the leftover shop and seller can be removed by hand.
+
 ## Deployment notes (Vercel)
 
 - Framework preset: Next.js. Build `npm run build`, install `npm install`.
@@ -352,11 +392,13 @@ Verified locally in this checkout:
   `app/guides/server-actions.md`, `app/getting-started/mutating-data.md`,
   `app/getting-started/proxy.md`, `file-conventions/dynamic-routes.md`,
   `app/guides/authentication.md`).
+- Live Adaption completions against a fictional bakery menu returned valid
+  price, stock and sold-out changes; the provider completion evidence is kept in
+  the git-ignored `outputs/` log.
 
 Pending, because no hosted credentials exist in this checkout:
 
 - Hosted Supabase migration, seed and Auth sign-in against a real project.
-- A live Adaption completion with a real `ADAPTION_API_KEY`.
 - Browser voice input in real Chrome/Edge (feature detection and fallbacks are
   covered in code, not in an automated browser test).
 - Vercel deployment.

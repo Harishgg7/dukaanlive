@@ -112,12 +112,18 @@ unknown ids, stale revisions, unknown fields, out-of-bounds values, malformed
 content, provider 500, timeout, missing key, and the evidence log (including
 that rejected output writes no evidence).
 
-## Pending
+## Live calls
 
-A live call with a real `ADAPTION_API_KEY` has **not** been made from this
-checkout. The provider adapter is verified against the HTTP seam only. Once a
-key exists, set `ADAPTION_API_KEY` and optionally `ADAPTION_EVIDENCE_LOG`, then
-send one note through `MenuInput` or:
+The adapter is verified against the HTTP seam by `tests/adaption.test.ts`, and a
+live `ADAPTION_API_KEY` has also been used: real completions for a fictional
+bakery menu returned valid price, stock and sold-out changes, which were applied
+through the normal review and publish path. The provider completion evidence
+from those calls is saved locally in the opt-in log under the git-ignored
+`outputs/` directory.
+
+To repeat it, set `ADAPTION_API_KEY` (and optionally `ADAPTION_MODEL` and
+`ADAPTION_EVIDENCE_LOG`), then send one note through `MenuInput`, the production
+smoke script (`scripts/production-smoke.mjs`, see the README) or:
 
 ```bash
 curl -sS -X POST https://api.prod.adaptionlabs.ai/api/v1/chat/completions \
@@ -126,5 +132,5 @@ curl -sS -X POST https://api.prod.adaptionlabs.ai/api/v1/chat/completions \
   -d '{"model":"glm-5.2","response_format":{"type":"json_object"},"messages":[{"role":"user","content":"Lemon rice is now 65 rupees"}]}'
 ```
 
-Record the observed completion id/model with the evidence log; do not describe
-that call as verified until it actually succeeds.
+Record each call in the evidence log rather than describing a completion as
+verified by hand.
