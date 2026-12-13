@@ -92,19 +92,25 @@ export default function HomePage(): ReactElement {
               </em>
             </h1>
             <p className="mt-5 max-w-md text-[0.975rem] leading-relaxed text-ink-muted sm:text-lg">
-              Meena&apos;s Tiffin cooks a short menu each day for the flats
-              nearby. Pick your dishes, add your flat number, and send the bill
-              to the kitchen yourself on WhatsApp.
+              Choose your dishes from Meena’s Tiffin and request delivery to your
+              flat.
             </p>
 
             <div className="mt-7 flex flex-col gap-3 sm:mt-8 sm:max-w-md">
-              <Link
-                href="/s/meenas-tiffin"
-                className="group inline-flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-brand px-5 py-3.5 text-base font-semibold text-white shadow-card transition hover:bg-brand-strong active:scale-[0.99]"
-              >
-                <span>View today’s menu</span>
-                <ArrowIcon />
-              </Link>
+              <div className="flex flex-col gap-2">
+                <Link
+                  href="/s/meenas-tiffin"
+                  className="group inline-flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-brand px-5 py-3.5 text-base font-semibold text-white shadow-card transition hover:bg-brand-strong active:scale-[0.99]"
+                >
+                  <span>View today’s menu</span>
+                  <ArrowIcon />
+                </Link>
+
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  This is a test kitchen. Use fictional details. The sample
+                  WhatsApp number cannot receive messages.
+                </p>
+              </div>
 
               <Link
                 href="/seller"
@@ -171,9 +177,8 @@ export default function HomePage(): ReactElement {
                 For buyers
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-ink-muted sm:text-base">
-                Choose dishes from today&apos;s menu and check the bill. You
-                send the WhatsApp draft yourself, so nothing reaches the kitchen
-                until you tap send.
+                Checkout saves a pending request. Review the WhatsApp draft and
+                tap Send yourself.
               </p>
             </div>
             <div>
@@ -187,12 +192,6 @@ export default function HomePage(): ReactElement {
             </div>
           </div>
         </section>
-
-        <p className="mt-10 border-t border-line/80 pt-5 text-xs leading-relaxed text-ink-muted sm:mt-14">
-          <span className="font-semibold text-ink">Demo notice:</span>{" "}
-          Meena&apos;s Tiffin is a fictional kitchen and +1 202-555-0142 is a
-          fictional WhatsApp number. All menu and order details are samples.
-        </p>
       </main>
     </div>
   );
