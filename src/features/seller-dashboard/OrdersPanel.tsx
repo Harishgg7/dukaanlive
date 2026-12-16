@@ -2,6 +2,8 @@
 
 import { useId, useMemo, useState } from "react";
 
+import { csvCell } from "./csv";
+
 import type {
   OrderStatus,
   PaymentStatus,
@@ -70,11 +72,6 @@ function sortOrders(orders: SellerOrder[]): SellerOrder[] {
     if (statusDiff !== 0) return statusDiff;
     return b.createdAt.localeCompare(a.createdAt);
   });
-}
-
-function csvCell(value: string): string {
-  const safe = /^[=@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function exportOrdersCsv(orders: SellerOrder[], shopSlug: string): void {

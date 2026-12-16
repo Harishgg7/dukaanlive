@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import { formatPaise } from "@/lib/money";
-import { renderQrSvg } from "@/lib/qr";
 
 import { saveLastOrder } from "./buyerStorage";
 import type { CheckoutReceiptSnapshot } from "./checkoutTypes";
@@ -21,7 +20,7 @@ type OrderReceiptViewProps = {
  *
  * Stays mounted until the buyer explicitly acknowledges the saved order.
  * Displays the authoritative server total, itemized bill, short order ID,
- * optional UPI QR/deep link, and the manual WhatsApp click-to-chat button.
+ * the private status link, and the manual WhatsApp click-to-chat button.
  */
 export function OrderReceiptView({
   shopSlug,
@@ -37,10 +36,8 @@ export function OrderReceiptView({
   const fulfillmentType = receipt.fulfillmentType ?? snapshot.fulfillmentType ?? "delivery";
   const pickupSlot = receipt.pickupSlot ?? snapshot.pickupSlot;
   const buyerNote = receipt.buyerNote ?? snapshot.buyerNote;
-  const amountFormatted = formatPaise(receipt.totalPaise);
 
   const [copiedId, setCopiedId] = useState(false);
-  const [copiedUpiId, setCopiedUpiId] = useState(false);
   const [openedWhatsApp, setOpenedWhatsApp] = useState(false);
   const [copiedStatusLink, setCopiedStatusLink] = useState(false);
   const acknowledgedRef = useRef(false);
@@ -49,36 +46,11 @@ export function OrderReceiptView({
     saveLastOrder(shopSlug, receipt);
   }, [shopSlug, receipt]);
 
-  const upiQrSvg = useMemo(() => {
-    if (paymentMethod !== "upi" || !receipt.upiUri) return null;
-    try {
-      return renderQrSvg(receipt.upiUri, {
-        size: 192,
-        margin: 3,
-        fg: "#12402b",
-        bg: "#ffffff",
-      });
-    } catch {
-      return null;
-    }
-  }, [paymentMethod, receipt.upiUri]);
-
   async function handleCopyOrderId() {
     try {
       await navigator.clipboard.writeText(shortOrderId);
       setCopiedId(true);
       window.setTimeout(() => setCopiedId(false), 2000);
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts; ignore silently.
-    }
-  }
-
-  async function handleCopyUpiId() {
-    if (!receipt.upiId) return;
-    try {
-      await navigator.clipboard.writeText(receipt.upiId);
-      setCopiedUpiId(true);
-      window.setTimeout(() => setCopiedUpiId(false), 2000);
     } catch {
       // Clipboard API may be unavailable in restricted contexts; ignore silently.
     }
@@ -223,71 +195,6 @@ export function OrderReceiptView({
           ) : null}
         </section>
 
-        {/* UPI Payment Deep Link & QR Code */}
-        {paymentMethod === "upi" && receipt.upiUri ? (
-          <section
-            aria-labelledby="upi-pay-heading"
-            data-testid="upi-payment-card"
-            className="mt-5 rounded-[1.35rem] border border-[#cfe0d5] bg-card p-5 shadow-[0_8px_28px_rgba(36,29,22,0.06)] sm:p-6"
-          >
-            <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1 space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#12402b]">
-                  UPI payment
-                </p>
-                <h2
-                  id="upi-pay-heading"
-                  className="font-serif text-xl font-semibold text-ink"
-                >
-                  Scan QR or pay via UPI app
-                </h2>
-                <p className="text-sm text-ink-muted">
-                  Pay{" "}
-                  <strong className="font-semibold text-ink">
-                    {amountFormatted}
-                  </strong>{" "}
-                  directly to {shopName} once your order is confirmed.
-                </p>
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <a
-                    href={receipt.upiUri}
-                    data-testid="upi-pay-button"
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#12402b] px-4 py-2.5 text-sm font-semibold text-[#fbf7f0] shadow-[0_6px_18px_rgba(18,64,43,0.22)] transition hover:bg-[#0c2e1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b] focus-visible:ring-offset-2"
-                  >
-                    Pay {amountFormatted} via UPI app
-                    <span aria-hidden="true">↗</span>
-                  </a>
-
-                  {receipt.upiId ? (
-                    <div className="inline-flex items-center gap-2 rounded-xl border border-line bg-cream px-3 py-2 text-xs">
-                      <span className="font-mono font-semibold text-ink">
-                        {receipt.upiId}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyUpiId()}
-                        aria-label={`Copy UPI ID ${receipt.upiId}`}
-                        className="rounded-md border border-line bg-card px-2 py-0.5 text-[11px] font-semibold text-[#12402b] transition hover:border-[#12402b]/40"
-                      >
-                        {copiedUpiId ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {upiQrSvg ? (
-                <div
-                  className="shrink-0 self-center rounded-2xl border border-line bg-white p-2.5 shadow-sm"
-                  aria-label={`UPI payment QR code for ${amountFormatted}`}
-                  dangerouslySetInnerHTML={{ __html: upiQrSvg }}
-                />
-              ) : null}
-            </div>
-          </section>
-        ) : null}
-
         {/* Private buyer status link. Never sent to WhatsApp. */}
         {receipt.statusUrl ? (
           <section
@@ -306,9 +213,8 @@ export function OrderReceiptView({
                   Track this order
                 </h2>
                 <p className="text-sm text-ink-muted">
-                  No sign-in needed. This link shows only the current status
-                  and stays valid if you refresh it. Keep it private — anyone
-                  holding it can see this order&apos;s status.
+                  No sign-in needed. Keep this link private.
+                  {paymentMethod === "upi" ? " If the shop accepts your order, check the link for payment options." : ""}
                 </p>
               </div>
 

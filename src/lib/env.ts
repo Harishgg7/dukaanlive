@@ -11,6 +11,7 @@ const DEFAULT_ADAPTION_ENDPOINT =
   "https://api.prod.adaptionlabs.ai/api/v1/chat/completions";
 /** Documented Adaption default model. */
 export const DEFAULT_ADAPTION_MODEL = "glm-5.2";
+const DEFAULT_ADAPTION_IMAGE_MODEL = "glm-5.3-flash";
 
 export function readEnv(name: string): string | null {
   const value = process.env[name];
@@ -54,12 +55,14 @@ export type AdaptionConfig = {
 };
 
 /** Server-only Adaption settings; null when no key is configured. */
-export function getAdaptionConfig(): AdaptionConfig | null {
+export function getAdaptionConfig(hasImage = false): AdaptionConfig | null {
   const apiKey = readEnv("ADAPTION_API_KEY");
   if (!apiKey) return null;
   return {
     apiKey,
-    model: readEnv("ADAPTION_MODEL") ?? DEFAULT_ADAPTION_MODEL,
+    model: hasImage
+      ? (readEnv("ADAPTION_IMAGE_MODEL") ?? DEFAULT_ADAPTION_IMAGE_MODEL)
+      : (readEnv("ADAPTION_MODEL") ?? DEFAULT_ADAPTION_MODEL),
     endpoint: readEnv("ADAPTION_API_URL") ?? DEFAULT_ADAPTION_ENDPOINT,
   };
 }

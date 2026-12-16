@@ -4,7 +4,6 @@ import { apiErrorResponse, rateLimitResponse } from "@/lib/api";
 import type { OrderReceipt } from "@/lib/contracts";
 import { checkoutOrder } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
-import { buildUpiPaymentUri } from "@/lib/qr";
 import { getClientIp } from "@/lib/rateLimit";
 import {
   canonicalOrderRequestJson,
@@ -18,8 +17,7 @@ import { buildWhatsAppUrl } from "@/lib/whatsapp";
  * POST /api/shops/[shopSlug]/orders -> OrderReceipt
  *
  * Prices and totals come from stored menu rows inside the RPC. The response is
- * private and carries the only WhatsApp link (and optional UPI payment URI) in
- * the system.
+ * private and carries the saved order and its WhatsApp draft.
  */
 export async function POST(
   request: Request,
@@ -98,16 +96,6 @@ export async function POST(
         if (buyerNote) {
           receipt.buyerNote = buyerNote;
         }
-        if (parsed.value.paymentMethod === "upi" && outcome.shopUpiId) {
-          receipt.upiId = outcome.shopUpiId;
-          receipt.upiUri = buildUpiPaymentUri({
-            upiId: outcome.shopUpiId,
-            shopName: outcome.shopName,
-            amountPaise: outcome.totalPaise,
-            orderId: outcome.orderId,
-          });
-        }
-
         return jsonOk(receipt);
       }
       case "not_found":

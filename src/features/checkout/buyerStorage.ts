@@ -22,7 +22,8 @@ export type BuyerProfile = {
 };
 
 const LAST_ORDER_PREFIX = "dukaanlive:last-order:";
-const BUYER_PROFILE_KEY = "dukaanlive:buyer-profile";
+const LEGACY_PROFILE_KEY = "dukaanlive:buyer-profile";
+const BUYER_PROFILE_PREFIX = "dukaanlive:consented-buyer-profile:";
 
 function getStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -114,7 +115,7 @@ export function loadLastOrder(shopSlug: string): SavedLastOrder | null {
   }
 }
 
-export function saveBuyerProfile(profile: BuyerProfile): void {
+export function saveBuyerProfile(shopSlug: string, profile: BuyerProfile): void {
   const storage = getStorage();
   if (!storage) return;
   try {
@@ -123,18 +124,20 @@ export function saveBuyerProfile(profile: BuyerProfile): void {
       flatNumber: profile.flatNumber.trim(),
       buyerPhone: profile.buyerPhone.trim(),
     };
-    storage.setItem(BUYER_PROFILE_KEY, JSON.stringify(cleaned));
+    storage.setItem(BUYER_PROFILE_PREFIX + shopSlug, JSON.stringify(cleaned));
   } catch {
     // Ignore storage errors.
   }
 }
 
-export function loadBuyerProfile(): BuyerProfile | null {
+export function loadBuyerProfile(shopSlug: string): BuyerProfile | null {
   const storage = getStorage();
   if (!storage) return null;
 
   try {
-    const raw = storage.getItem(BUYER_PROFILE_KEY);
+    // Older versions saved details before asking for consent.
+    storage.removeItem(LEGACY_PROFILE_KEY);
+    const raw = storage.getItem(BUYER_PROFILE_PREFIX + shopSlug);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -148,6 +151,17 @@ export function loadBuyerProfile(): BuyerProfile | null {
     };
   } catch {
     return null;
+  }
+}
+
+export function clearBuyerProfile(shopSlug: string): void {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(LEGACY_PROFILE_KEY);
+    storage.removeItem(BUYER_PROFILE_PREFIX + shopSlug);
+  } catch {
+    // Storage is unavailable.
   }
 }
 

@@ -38,6 +38,7 @@ const ENV_KEYS = [
   "SUPABASE_SECRET_KEY",
   "ADAPTION_API_KEY",
   "ADAPTION_MODEL",
+  "ADAPTION_IMAGE_MODEL",
   "ADAPTION_API_URL",
   "NEXT_PUBLIC_SITE_URL",
 ] as const;
@@ -108,6 +109,7 @@ before(async () => {
   process.env.SUPABASE_SECRET_KEY = supabase.secretKey;
   process.env.ADAPTION_API_KEY = "test-key-not-a-real-credential";
   process.env.ADAPTION_MODEL = "glm-5.2";
+  delete process.env.ADAPTION_IMAGE_MODEL;
   process.env.ADAPTION_API_URL = adaption.url;
   delete process.env.NEXT_PUBLIC_SITE_URL;
 
@@ -210,7 +212,7 @@ describe("seller settings HTTP routes", () => {
 });
 
 describe("public checkout HTTP route (UPI, paused shop, rate limit)", () => {
-  it("returns upiUri + upiId for UPI pickup orders and omits them for COD", async () => {
+  it("keeps payment instructions off checkout receipts and gates them on confirmed unpaid UPI", async () => {
     const upiKey = uuid(201);
     const upiPayload = {
       idempotencyKey: upiKey,
@@ -234,12 +236,23 @@ describe("public checkout HTTP route (UPI, paused shop, rate limit)", () => {
 
     const receipt = (await res.json()) as OrderReceipt;
     assert.equal(receipt.totalPaise, 12000);
-    assert.equal(receipt.upiId, "meena.http@okicici");
-    assert.ok(receipt.upiUri?.startsWith("upi://pay?"));
-    const parsedUpi = new URL(receipt.upiUri ?? "");
-    assert.equal(parsedUpi.searchParams.get("pa"), "meena.http@okicici");
-    assert.equal(parsedUpi.searchParams.get("am"), "120.00");
-    assert.equal(parsedUpi.searchParams.get("cu"), "INR");
+    assert.equal(receipt.upiId, undefined);
+    assert.equal(receipt.upiUri, undefined);
+    const capability = receipt.statusUrl?.split("/").at(-1);
+    assert.ok(capability);
+    const readPayment = async (token: string) => {
+      const { rows } = await db.query<{ payment: unknown }>(
+        "select public.order_upi_payment_by_capability($1::uuid) as payment",
+        [token],
+      );
+      return rows[0]?.payment;
+    };
+    assert.equal(await readPayment(capability), null);
+    assert.equal(await readPayment(receipt.orderId), null);
+    await db.query("select public.confirm_order($1, $2::uuid, $3::uuid)", [SHOP_SLUG, OWNER_ID, receipt.orderId]);
+    assert.deepEqual(await readPayment(capability), { upiId: "meena.http@okicici", amountPaise: 12000 });
+    await db.query("select public.set_order_payment_status($1, $2::uuid, $3::uuid, $4)", [SHOP_SLUG, OWNER_ID, receipt.orderId, "paid"]);
+    assert.equal(await readPayment(capability), null);
     assert.equal(receipt.fulfillmentType, "pickup");
     assert.equal(receipt.pickupSlot, "7:00 PM - 7:30 PM");
     assert.equal(receipt.buyerNote, "Extra lemon wedge");
@@ -322,8 +335,8 @@ describe("public checkout HTTP route (UPI, paused shop, rate limit)", () => {
       );
       assert.equal(replay.status, 200);
       const receipt = (await replay.json()) as OrderReceipt;
-      assert.equal(receipt.upiId, "meena.http@okicici");
-      assert.ok(receipt.upiUri);
+      assert.equal(receipt.upiId, undefined);
+      assert.equal(receipt.upiUri, undefined);
     } finally {
       await runWithSellerSession(OWNER_ID, () =>
         patchSettings(
@@ -590,9 +603,11 @@ describe("seller catalog-draft HTTP route (mock Adaption text, imageDataUrl, rat
     assert.deepEqual(await textRes.json(), mockItems);
 
     const textReqBody = adaption.requests.at(-1)?.body as {
+      model: string;
       messages: Array<{ role: string; content: unknown }>;
     };
     assert.equal(typeof textReqBody.messages[1]?.content, "string");
+    assert.equal(textReqBody.model, "glm-5.2");
 
     // Multimodal imageDataUrl request
     const imageRes = await runWithSellerSession(OWNER_ID, () =>
@@ -607,8 +622,10 @@ describe("seller catalog-draft HTTP route (mock Adaption text, imageDataUrl, rat
     assert.deepEqual(await imageRes.json(), mockItems);
 
     const imageReqBody = adaption.requests.at(-1)?.body as {
+      model: string;
       messages: Array<{ role: string; content: unknown }>;
     };
+    assert.equal(imageReqBody.model, "glm-5.3-flash");
     assert.ok(Array.isArray(imageReqBody.messages[1]?.content));
     const parts = imageReqBody.messages[1]!.content as Array<{
       type: string;

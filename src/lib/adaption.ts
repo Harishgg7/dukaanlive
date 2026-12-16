@@ -160,7 +160,7 @@ async function requestCompletion(
   system: string,
   userContent: ChatUserContent,
 ): Promise<CompletionOutcome> {
-  const config = getAdaptionConfig();
+  const config = getAdaptionConfig(Array.isArray(userContent));
   if (!config) throw new MenuAiUnavailableError("menu_ai_unconfigured");
 
   let response: Response;

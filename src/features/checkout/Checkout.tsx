@@ -19,7 +19,7 @@ import {
   MAX_PICKUP_SLOT,
 } from "@/lib/validation";
 
-import { loadBuyerProfile, saveBuyerProfile } from "./buyerStorage";
+import { clearBuyerProfile, loadBuyerProfile, saveBuyerProfile } from "./buyerStorage";
 import { CheckoutSkeleton } from "./CheckoutSkeleton";
 import type {
   CheckoutFieldErrors,
@@ -103,6 +103,7 @@ export function Checkout({
   const idempotencyRecordRef = useRef<{ signature: string; key: string } | null>(
     null,
   );
+  const [rememberBuyer, setRememberBuyer] = useState(false);
   const prefilledRef = useRef(false);
 
   const buyerNameInputRef = useRef<HTMLInputElement>(null);
@@ -129,14 +130,15 @@ export function Checkout({
   useEffect(() => {
     if (prefilledRef.current) return;
     prefilledRef.current = true;
-    const saved = loadBuyerProfile();
+    const saved = loadBuyerProfile(shopSlug);
     if (!saved) return;
+    setRememberBuyer(true);
     if (saved.buyerName) setBuyerName((cur) => cur || saved.buyerName);
     if (saved.flatNumber && saved.flatNumber.toLowerCase() !== "pickup") {
       setFlatNumber((cur) => cur || saved.flatNumber);
     }
     if (saved.buyerPhone) setBuyerPhone((cur) => cur || saved.buyerPhone);
-  }, []);
+  }, [shopSlug]);
 
   const summary = useMemo(() => buildCartSummary(items, cart), [items, cart]);
   const shopName = useMemo(() => formatShopTitle(shopSlug), [shopSlug]);
@@ -341,14 +343,13 @@ export function Checkout({
         return;
       }
 
-      saveBuyerProfile({
-        buyerName: validatedPayload.value.buyerName,
-        flatNumber:
-          fulfillmentType === "delivery"
-            ? validatedPayload.value.flatNumber
-            : flatNumber,
-        buyerPhone: normalizeBuyerPhoneInput(buyerPhone),
-      });
+      if (rememberBuyer) {
+        saveBuyerProfile(shopSlug, {
+          buyerName: validatedPayload.value.buyerName,
+          flatNumber: fulfillmentType === "delivery" ? validatedPayload.value.flatNumber : flatNumber,
+          buyerPhone: normalizeBuyerPhoneInput(buyerPhone),
+        });
+      }
 
       setReceiptSnapshot({
         receipt,
@@ -766,6 +767,38 @@ export function Checkout({
                       ) : null}
                     </div>
                   )}
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink">
+                    <label className="inline-flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={rememberBuyer}
+                        disabled={isSubmitting}
+                        onChange={(event) => {
+                          const remember = event.target.checked;
+                          setRememberBuyer(remember);
+                          if (!remember) clearBuyerProfile(shopSlug);
+                        }}
+                      />
+                      Remember my details for this shop on this device
+                    </label>
+                    {rememberBuyer ? (
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => {
+                          clearBuyerProfile(shopSlug);
+                          setRememberBuyer(false);
+                          setBuyerName("");
+                          setFlatNumber("");
+                          setBuyerPhone("");
+                        }}
+                        className="underline"
+                      >
+                        Clear saved details
+                      </button>
+                    ) : null}
+                  </div>
 
                   {/* Optional Buyer Phone */}
                   <div>

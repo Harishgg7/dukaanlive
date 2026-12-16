@@ -633,7 +633,6 @@ export type CheckoutOutcome =
       lines: OrderLine[];
       shopName: string;
       shopPhone: string;
-      shopUpiId: string | null;
       fulfillmentType?: FulfillmentType;
       pickupSlot?: string;
       buyerNote?: string;
@@ -723,13 +722,6 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
   const lines = parseLines(order.lines);
   if (!lines) throw new Error("invalid_checkout_result");
 
-  const shopUpiId =
-    typeof data.shopUpiId === "string" && data.shopUpiId.length > 0
-      ? data.shopUpiId
-      : typeof order.upiId === "string" && order.upiId.length > 0
-        ? order.upiId
-        : null;
-
   const outcome: CheckoutOutcome = {
     status: "ok",
     orderId: order.orderId,
@@ -737,7 +729,6 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
     lines,
     shopName: data.shopName,
     shopPhone: data.shopPhone,
-    shopUpiId,
     statusCapability: order.statusCapability,
     replayed: data.replayed === true,
   };
@@ -778,6 +769,21 @@ export async function getOrderStatusByCapability(
   const snapshot = parseOrderStatusSnapshot(data);
   if (!snapshot) throw new Error("invalid_order_status_result");
   return snapshot;
+}
+
+export async function getOrderUpiPayment(capability: string) {
+  if (!isUuid(capability)) return null;
+  const client = createServiceClient();
+  const { data, error } = await client.rpc("order_upi_payment_by_capability", {
+    p_capability: capability,
+  });
+  if (error) throw error;
+  if (!isRecord(data) || typeof data.upiId !== "string" ||
+      typeof data.amountPaise !== "number" || !Number.isSafeInteger(data.amountPaise) ||
+      data.amountPaise <= 0) {
+    return null;
+  }
+  return { upiId: data.upiId, amountPaise: data.amountPaise };
 }
 
 export type OrderActionOutcome =

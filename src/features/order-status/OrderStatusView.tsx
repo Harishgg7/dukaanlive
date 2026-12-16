@@ -1,15 +1,17 @@
 import type { OrderStatus, OrderStatusSnapshot } from "@/lib/contracts";
+import { formatPaise } from "@/lib/money";
+import { buildUpiPaymentUri, renderQrSvg } from "@/lib/qr";
+import { isValidUpiId } from "@/lib/validation";
 import { buildOrderStatusPath } from "@/lib/orderStatus";
 
 /**
  * Private buyer status screen.
  *
  * Rendered on the server from a capability lookup. It deliberately receives
- * only status, a short reference, the shop's public name and the order time —
- * never the buyer's name, flat, phone, item lines or total.
+ * the status snapshot and, for confirmed unpaid UPI orders, payment details.
  */
 export type OrderStatusViewState =
-  | { kind: "ok"; snapshot: OrderStatusSnapshot }
+  | { kind: "ok"; snapshot: OrderStatusSnapshot; payment: { upiId: string; amountPaise: number } | null }
   | { kind: "invalid" }
   | { kind: "unavailable" };
 
@@ -59,6 +61,34 @@ function formatPlacedAt(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function ConfirmedUpiPayment({ upiId, amountPaise, shopName, reference }: {
+  upiId: string;
+  amountPaise: number;
+  shopName: string;
+  reference: string;
+}) {
+  if (!isValidUpiId(upiId)) return null;
+  const uri = buildUpiPaymentUri({ upiId, shopName, amountPaise, orderId: reference });
+  const amount = formatPaise(amountPaise);
+  let qr: string | null = null;
+  try {
+    qr = renderQrSvg(uri, { size: 192, margin: 3 });
+  } catch {
+    // The payment link remains available if the QR cannot be rendered.
+  }
+
+  return (
+    <section aria-labelledby="upi-heading" className="mt-5 space-y-3 rounded-2xl border border-line bg-card p-5">
+      <h2 id="upi-heading" className="font-serif text-xl font-semibold">UPI payment</h2>
+      <p className="text-sm text-ink-muted">Pay {amount} directly to {shopName}.</p>
+      {qr ? <div role="img" aria-label={`UPI QR code for ${amount}`} dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+      <a href={uri} rel="noreferrer" data-testid="upi-pay-button" className="inline-flex min-h-11 items-center rounded-lg bg-[#12402b] px-4 text-sm font-semibold text-white">
+        Pay {amount} via UPI
+      </a>
+    </section>
+  );
 }
 
 export function OrderStatusView({
@@ -143,6 +173,10 @@ export function OrderStatusView({
               Check again
             </a>
           </section>
+        ) : null}
+
+        {state.kind === "ok" && state.snapshot.status === "confirmed" && state.payment ? (
+          <ConfirmedUpiPayment {...state.payment} shopName={state.snapshot.shopName} reference={state.snapshot.reference} />
         ) : null}
 
         {state.kind === "invalid" ? (

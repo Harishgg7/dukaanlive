@@ -5,7 +5,7 @@ import {
   OrderStatusView,
   type OrderStatusViewState,
 } from "@/features/order-status/OrderStatusView";
-import { getOrderStatusByCapability } from "@/lib/db";
+import { getOrderStatusByCapability, getOrderUpiPayment } from "@/lib/db";
 import {
   isOrderCapability,
   ORDER_STATUS_REFERRER,
@@ -48,7 +48,15 @@ export default async function OrderStatusPage({
   let state: OrderStatusViewState;
   try {
     const snapshot = await getOrderStatusByCapability(capability);
-    state = snapshot ? { kind: "ok", snapshot } : { kind: "invalid" };
+    if (!snapshot) {
+      state = { kind: "invalid" };
+    } else {
+      // A payment lookup failure should not hide the order's status.
+      const payment = snapshot.status === "confirmed"
+        ? await getOrderUpiPayment(capability).catch(() => null)
+        : null;
+      state = { kind: "ok", snapshot, payment };
+    }
   } catch {
     // Unconfigured or unreachable database: never 500 a buyer holding a valid
     // link, and never log the capability.

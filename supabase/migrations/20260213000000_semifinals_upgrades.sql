@@ -1285,3 +1285,25 @@ grant execute on function public.publish_menu_v2(text, uuid, integer, jsonb, jso
 grant execute on function public.save_menu_template(text, uuid, text) to service_role;
 grant execute on function public.apply_menu_template(text, uuid, uuid) to service_role;
 grant execute on function public.delete_menu_template(text, uuid, uuid) to service_role;
+
+-- Payment instructions are separate from the status snapshot and are available
+-- only to the holder of a confirmed, unpaid UPI order's private capability.
+create or replace function public.order_upi_payment_by_capability(p_capability uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select jsonb_build_object('upiId', s.upi_id, 'amountPaise', o.total_paise)
+  from public.orders o
+  join public.shops s on s.id = o.shop_id
+  where o.status_capability = p_capability
+    and o.status = 'confirmed'
+    and o.payment_method = 'upi'
+    and o.payment_status = 'unpaid'
+    and nullif(s.upi_id, '') is not null;
+$$;
+
+revoke all on function public.order_upi_payment_by_capability(uuid) from public, anon, authenticated;
+grant execute on function public.order_upi_payment_by_capability(uuid) to service_role;
