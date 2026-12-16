@@ -35,6 +35,7 @@ export function OrderReceiptView({
 
   const [copiedId, setCopiedId] = useState(false);
   const [openedWhatsApp, setOpenedWhatsApp] = useState(false);
+  const [copiedStatusLink, setCopiedStatusLink] = useState(false);
   const acknowledgedRef = useRef(false);
 
   async function handleCopyOrderId() {
@@ -42,6 +43,19 @@ export function OrderReceiptView({
       await navigator.clipboard.writeText(shortOrderId);
       setCopiedId(true);
       window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; ignore silently.
+    }
+  }
+
+  async function handleCopyStatusLink() {
+    const statusUrl = receipt.statusUrl;
+    if (!statusUrl) return;
+    try {
+      const absolute = new URL(statusUrl, window.location.href).toString();
+      await navigator.clipboard.writeText(absolute);
+      setCopiedStatusLink(true);
+      window.setTimeout(() => setCopiedStatusLink(false), 2000);
     } catch {
       // Clipboard API may be unavailable in restricted contexts; ignore silently.
     }
@@ -172,6 +186,52 @@ export function OrderReceiptView({
             </div>
           ) : null}
         </section>
+
+        {/* Private buyer status link. Never sent to WhatsApp. */}
+        {receipt.statusUrl ? (
+          <section
+            aria-labelledby="status-link-heading"
+            className="mt-5 rounded-[1.35rem] border border-[#cfe0d5] bg-card p-5 shadow-[0_8px_28px_rgba(36,29,22,0.05)] sm:p-6"
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#12402b]">
+                  Private link
+                </p>
+                <h2
+                  id="status-link-heading"
+                  className="font-serif text-xl font-semibold text-ink"
+                >
+                  Track this order
+                </h2>
+                <p className="text-sm text-ink-muted">
+                  No sign-in needed. This link shows only the current status
+                  and stays valid if you refresh it. Keep it private — anyone
+                  holding it can see this order&apos;s status.
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <a
+                  href={receipt.statusUrl}
+                  rel="noreferrer"
+                  data-testid="order-status-link"
+                  className="inline-flex items-center justify-center rounded-xl border border-[#12402b] bg-transparent px-5 py-3 text-sm font-semibold text-[#12402b] no-underline transition hover:bg-[#12402b] hover:text-[#fbf7f0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b] focus-visible:ring-offset-2"
+                >
+                  View status
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyStatusLink}
+                  data-testid="copy-order-status-link"
+                  className="inline-flex items-center justify-center rounded-xl border border-line bg-cream/60 px-4 py-3 text-sm font-semibold text-ink transition hover:border-[#12402b]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+                >
+                  {copiedStatusLink ? "Copied" : "Copy link"}
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         {/* Authoritative Saved-Order Bill */}
         <section

@@ -19,11 +19,16 @@ import {
   FIXTURE_SHOP_SLUG,
 } from "@/lib/fixtures";
 import { formatPaise } from "@/lib/money";
+import { buildOrderStatusPath } from "@/lib/orderStatus";
 
 export const CHECKOUT_FIXTURE_SHOP_SLUG = FIXTURE_SHOP_SLUG;
 export const CHECKOUT_FIXTURE_SHOP_NAME = FIXTURE_SHOP_NAME;
 export const CHECKOUT_FIXTURE_ITEMS: ShopItem[] = FIXTURE_MENU.items;
 export const CHECKOUT_FIXTURE_CART: CartLine[] = FIXTURE_ORDER_REQUEST.items;
+
+/** Fictional capability for offline previews; never used for a real order. */
+export const CHECKOUT_FIXTURE_STATUS_CAPABILITY =
+  "9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f";
 
 /**
  * Builds a fictional `OrderReceipt` matching the server contract for preview/test
@@ -73,5 +78,6 @@ export function buildFixtureOrderReceipt(
     totalPaise,
     lines,
     whatsappUrl: `https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`,
+    statusUrl: buildOrderStatusPath(CHECKOUT_FIXTURE_STATUS_CAPABILITY),
   };
 }

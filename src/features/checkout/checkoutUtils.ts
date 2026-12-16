@@ -16,6 +16,7 @@ import {
   MAX_ORDER_QUANTITY,
   parseOrderRequest,
 } from "@/lib/validation";
+import { parseOrderStatusPath } from "@/lib/orderStatus";
 
 import type {
   CartDisplayLine,
@@ -442,11 +443,21 @@ export function parseOrderReceipt(payload: unknown): OrderReceipt | null {
     return null;
   }
 
+  // Optional: receipts written before the private status capability existed
+  // still parse, so existing consumers and fixtures keep working.
+  let statusUrl: string | undefined;
+  if (record.statusUrl !== undefined) {
+    const parsedStatusUrl = parseOrderStatusPath(record.statusUrl);
+    if (!parsedStatusUrl) return null;
+    statusUrl = parsedStatusUrl;
+  }
+
   return {
     orderId: record.orderId,
     totalPaise: record.totalPaise,
     lines,
     whatsappUrl: record.whatsappUrl,
+    statusUrl,
   };
 }
 
