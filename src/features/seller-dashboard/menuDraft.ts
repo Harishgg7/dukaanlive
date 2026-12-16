@@ -89,6 +89,38 @@ export function createInitialDrafts(menu: ShopMenu): MenuDraftMap {
   return drafts;
 }
 
+/** Apply a stock refresh to fields the seller has left untouched. */
+export function rebaseMenuDrafts(
+  previous: ShopMenu,
+  next: ShopMenu,
+  current: MenuDraftMap,
+): MenuDraftMap {
+  const previousItems = new Map(previous.items.map((item) => [item.id, item]));
+  const drafts = createInitialDrafts(next);
+
+  for (const item of next.items) {
+    const previousItem = previousItems.get(item.id);
+    const draft = current[item.id];
+    const fresh = drafts[item.id];
+    if (!previousItem || !draft || !fresh) continue;
+
+    if (parseRupeesToPaise(draft.priceInput) !== previousItem.pricePaise) {
+      fresh.priceInput = draft.priceInput;
+      fresh.hasProposalPrice = draft.hasProposalPrice;
+    }
+    if (parseStockInput(draft.stockInput) !== previousItem.stock) {
+      fresh.stockInput = draft.stockInput;
+      fresh.hasProposalStock = draft.hasProposalStock;
+    }
+    if (draft.soldOut !== previousItem.soldOut) {
+      fresh.soldOut = draft.soldOut;
+      fresh.hasProposalSoldOut = draft.hasProposalSoldOut;
+    }
+  }
+
+  return drafts;
+}
+
 export type ApplyProposalResult =
   | { ok: true; drafts: MenuDraftMap; appliedCount: number }
   | { ok: false; error: "stale_revision" | "unknown_item" };

@@ -78,6 +78,28 @@ export type OrderReceipt = {
   lines: OrderLine[];
   /** WhatsApp click-to-chat URL (never sent automatically). */
   whatsappUrl: string;
+  /**
+   * Site-relative private status link (`/o/<capability>`).
+   *
+   * Optional so receipts written before the capability existed, and older
+   * fixtures, still parse. The capability is a server-generated secret: it is
+   * never placed in the WhatsApp message, never logged and never listed.
+   */
+  statusUrl?: string;
+};
+
+/**
+ * What a buyer sees on their private status link.
+ *
+ * Deliberately carries no buyer name, flat number, phone, item lines or total:
+ * anyone holding the link learns only the current status.
+ */
+export type OrderStatusSnapshot = {
+  status: OrderStatus;
+  /** Short, non-secret reference the shop also shows on its own counter. */
+  reference: string;
+  shopName: string;
+  createdAt: string;
 };
 
 /** One order as seen by the owning seller. */

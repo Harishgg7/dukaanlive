@@ -19,6 +19,9 @@ export type OrdersPanelProps = {
   refreshing: boolean;
   onOrderAction: (orderId: string, action: "confirm" | "reject") => void;
   onPaymentChange: (orderId: string, paymentStatus: PaymentStatus) => void;
+  /** Reloads orders only, leaving the menu and any unsaved drafts untouched. */
+  onRefreshOrders: () => void;
+  /** Full shop reload, used to recover from a menu or stock conflict. */
   onRefresh: () => void;
 };
 
@@ -251,6 +254,7 @@ export function OrdersPanel({
   refreshing,
   onOrderAction,
   onPaymentChange,
+  onRefreshOrders,
   onRefresh,
 }: OrdersPanelProps) {
   const headingId = useId();
@@ -330,7 +334,7 @@ export function OrdersPanel({
 
         <button
           type="button"
-          onClick={onRefresh}
+          onClick={onRefreshOrders}
           disabled={refreshing}
           className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
         >
