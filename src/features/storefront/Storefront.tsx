@@ -3,12 +3,18 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
   type ReactElement,
 } from "react";
 
+import {
+  loadLastOrder,
+  toSafeCartLines,
+  type SavedLastOrder,
+} from "@/features/checkout/buyerStorage";
 import { Checkout } from "@/features/checkout/Checkout";
 import type { ShopMenu } from "@/lib/contracts";
 
@@ -19,9 +25,13 @@ import { ShopBanner, StorefrontTopBar } from "./StorefrontHeader";
 import {
   cartCount,
   cartSubtotalPaise,
+  deriveMenuCategories,
+  filterMenuItems,
   initialStorefrontState,
+  matchLinesToMenu,
   quantityOf,
   storefrontReducer,
+  type DietaryFilter,
 } from "./storefrontState";
 import {
   StorefrontError,
@@ -51,6 +61,11 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [selectedDietary, setSelectedDietary] = useState<DietaryFilter>("all");
+  const [lastOrder, setLastOrder] = useState<SavedLastOrder | null>(null);
+  const [repeatDismissed, setRepeatDismissed] = useState(false);
 
   const busyRef = useRef(false);
   const sequenceRef = useRef(0);
@@ -160,7 +175,13 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
     };
   }, [loadMenu]);
 
+  useEffect(() => {
+    setLastOrder(loadLastOrder(shopSlug));
+    setRepeatDismissed(false);
+  }, [shopSlug]);
+
   function openCheckout() {
+    if (view.status === "ready" && view.menu.isOpen === false) return;
     checkoutOpenRef.current = true;
     abortRef.current?.abort();
     sequenceRef.current += 1;
@@ -179,6 +200,9 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
     dispatch({ type: "clear" });
     checkoutOpenRef.current = false;
     setCheckoutOpen(false);
+    setLastOrder(loadLastOrder(shopSlug));
+    setRepeatDismissed(false);
+    void loadMenu("refresh");
   }
 
   const retryInitial = useCallback(() => {
@@ -186,12 +210,54 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
     void loadMenu("initial");
   }, [loadMenu]);
 
-  const items =
-    view.status === "ready" || view.status === "empty" ? view.menu.items : [];
+  const items = useMemo(
+    () =>
+      view.status === "ready" || view.status === "empty" ? view.menu.items : [],
+    [view],
+  );
   const menuVisible = view.status === "ready" || view.status === "empty";
-  const shopName = menuVisible ? view.menu.name : null;
+  const activeMenu = menuVisible ? view.menu : null;
+  const shopName = activeMenu ? activeMenu.name : null;
+  const shopPaused = activeMenu?.isOpen === false;
   const count = cartCount(state.cart);
   const subtotalPaise = cartSubtotalPaise(state.cart, items);
+
+  const categories = useMemo(
+    () => (activeMenu ? deriveMenuCategories(activeMenu) : []),
+    [activeMenu],
+  );
+  const hasDietaryTags = useMemo(
+    () => items.some((item) => item.dietary !== undefined),
+    [items],
+  );
+  const showFilters =
+    items.length > 3 || categories.length > 0 || hasDietaryTags;
+  const effectiveCategory =
+    selectedCategory === "all" ||
+    categories.some((cat) => cat.toLowerCase() === selectedCategory.toLowerCase())
+      ? selectedCategory
+      : "all";
+
+  const filteredItems = useMemo(
+    () =>
+      filterMenuItems(items, {
+        query: searchQuery,
+        category: effectiveCategory,
+        dietary: selectedDietary,
+      }),
+    [items, searchQuery, effectiveCategory, selectedDietary],
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    effectiveCategory !== "all" ||
+    selectedDietary !== "all";
+
+  const matchedLastOrder = useMemo(() => {
+    if (!lastOrder || items.length === 0) return null;
+    const matched = matchLinesToMenu(toSafeCartLines(lastOrder.lines), items);
+    return matched.cart.length > 0 ? matched : null;
+  }, [lastOrder, items]);
 
   if (checkoutOpen) {
     return (
@@ -199,6 +265,7 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
         shopSlug={shopSlug}
         items={items}
         cart={state.cart}
+        isOpen={!shopPaused}
         onBack={closeCheckout}
         onComplete={completeCheckout}
       />
@@ -310,6 +377,208 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                 </div>
               ) : null}
 
+              {view.status === "ready" &&
+              matchedLastOrder &&
+              !repeatDismissed ? (
+                <div
+                  data-testid="repeat-last-order-banner"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-card border border-brand/25 bg-brand-soft/65 px-4 py-3.5 shadow-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-brand-strong">
+                      Welcome back
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-ink">
+                      Repeat last order
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-ink-muted">
+                      {matchedLastOrder.matchedLabels.join(", ")}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={shopPaused}
+                      onClick={() => {
+                        if (!lastOrder) return;
+                        dispatch({
+                          type: "repeatOrder",
+                          lines: toSafeCartLines(lastOrder.lines),
+                          items,
+                        });
+                        setRepeatDismissed(true);
+                      }}
+                      className="inline-flex min-h-9 items-center rounded-full bg-brand px-4 text-xs font-semibold text-cream shadow-sm transition hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {shopPaused ? "Shop paused" : "Repeat last order"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRepeatDismissed(true)}
+                      aria-label="Dismiss repeat last order"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-ink-muted transition hover:bg-brand/10 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                    >
+                      <svg
+                        viewBox="0 0 20 20"
+                        className="h-4 w-4"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 5l10 10M15 5 5 15" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {view.status === "ready" && showFilters ? (
+                <div className="mt-5 space-y-3" aria-label="Filter menu">
+                  <div className="relative">
+                    <svg
+                      viewBox="0 0 20 20"
+                      className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      aria-hidden="true"
+                    >
+                      <circle cx="8.5" cy="8.5" r="5.5" />
+                      <path d="m13 13 4 4" strokeLinecap="round" />
+                    </svg>
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      placeholder="Search dishes, ingredients, or category…"
+                      aria-label="Search menu items"
+                      className="w-full rounded-control border border-line bg-card py-2.5 pr-10 pl-10 text-sm text-ink placeholder:text-ink-muted/75 transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
+                    />
+                    {searchQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear search"
+                        className="absolute top-1/2 right-2.5 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-ink-muted transition hover:bg-cream hover:text-ink"
+                      >
+                        <svg
+                          viewBox="0 0 20 20"
+                          className="h-3.5 w-3.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M5 5l10 10M15 5 5 15" />
+                        </svg>
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {categories.length > 0 || hasDietaryTags ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {categories.length > 0 ? (
+                        <div
+                          className="flex flex-wrap items-center gap-1.5"
+                          role="group"
+                          aria-label="Filter by category"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCategory("all")}
+                            aria-pressed={effectiveCategory === "all"}
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                              effectiveCategory === "all"
+                                ? "border-brand bg-brand text-cream"
+                                : "border-line bg-card text-ink hover:border-brand/40"
+                            }`}
+                          >
+                            All
+                          </button>
+                          {categories.map((category) => {
+                            const active =
+                              effectiveCategory.toLowerCase() ===
+                              category.toLowerCase();
+                            return (
+                              <button
+                                key={category}
+                                type="button"
+                                onClick={() => setSelectedCategory(category)}
+                                aria-pressed={active}
+                                className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                                  active
+                                    ? "border-brand bg-brand text-cream"
+                                    : "border-line bg-card text-ink hover:border-brand/40"
+                                }`}
+                              >
+                                {category}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      {hasDietaryTags ? (
+                        <div
+                          className="flex flex-wrap items-center gap-1.5"
+                          role="group"
+                          aria-label="Filter by dietary preference"
+                        >
+                          {(
+                            [
+                              { value: "all", label: "All", dot: null },
+                              {
+                                value: "veg",
+                                label: "Veg",
+                                dot: "bg-[#1c7a4a]",
+                              },
+                              {
+                                value: "egg",
+                                label: "Egg",
+                                dot: "bg-[#d97706]",
+                              },
+                              {
+                                value: "non_veg",
+                                label: "Non-veg",
+                                dot: "bg-[#a12a1f]",
+                              },
+                            ] as const
+                          ).map((option) => {
+                            const active = selectedDietary === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedDietary(option.value)
+                                }
+                                aria-pressed={active}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                                  active
+                                    ? "border-ink bg-ink text-cream"
+                                    : "border-line bg-card text-ink hover:border-ink/35"
+                                }`}
+                              >
+                                {option.dot ? (
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-2 w-2 rounded-full ${option.dot}`}
+                                  />
+                                ) : null}
+                                {option.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               {view.status === "empty" ? (
                 <div className="mt-5 rounded-card border border-line bg-card px-6 py-10 text-center">
                   <p className="font-serif text-xl font-semibold text-ink">
@@ -328,9 +597,32 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                     {isRefreshing ? "Refreshing…" : "Refresh menu"}
                   </button>
                 </div>
+              ) : filteredItems.length === 0 ? (
+                <div className="mt-5 rounded-card border border-line bg-card px-6 py-9 text-center">
+                  <p className="font-serif text-lg font-semibold text-ink">
+                    No dishes match your filter
+                  </p>
+                  <p className="mx-auto mt-1.5 max-w-sm text-sm text-ink-muted">
+                    Try clearing the search or switching category and dietary
+                    filters.
+                  </p>
+                  {hasActiveFilters ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setSelectedCategory("all");
+                        setSelectedDietary("all");
+                      }}
+                      className="mt-4 inline-flex min-h-9 items-center rounded-full border border-line bg-cream px-4 text-xs font-semibold text-ink transition hover:border-brand/40 hover:text-brand-strong"
+                    >
+                      Clear filters
+                    </button>
+                  ) : null}
+                </div>
               ) : (
                 <ul className="mt-5 divide-y divide-line overflow-hidden rounded-card border border-line bg-card">
-                  {items.map((item) => (
+                  {filteredItems.map((item) => (
                     <DishRow
                       key={item.id}
                       item={item}
@@ -338,6 +630,7 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                       totalQuantity={count}
                       lineCount={state.cart.length}
                       priceChanged={state.priceChangedIds.includes(item.id)}
+                      shopPaused={shopPaused}
                       onAdd={() => dispatch({ type: "add", item })}
                       onRemove={() => dispatch({ type: "remove", item })}
                     />
@@ -353,6 +646,7 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
               cart={state.cart}
               count={count}
               subtotalPaise={subtotalPaise}
+              shopPaused={shopPaused}
               onCheckout={openCheckout}
             />
           </div>
@@ -363,6 +657,7 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
         <CartBar
           count={count}
           subtotalPaise={subtotalPaise}
+          shopPaused={shopPaused}
           onCheckout={openCheckout}
         />
       ) : null}

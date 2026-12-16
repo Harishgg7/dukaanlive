@@ -2,6 +2,8 @@ export type SetupFieldErrors = {
   name?: string;
   slug?: string;
   phone?: string;
+  upiId?: string;
+  orderHours?: string;
 };
 
 export type SetupState =

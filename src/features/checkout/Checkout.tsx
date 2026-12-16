@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -9,10 +10,16 @@ import {
   type ReactElement,
 } from "react";
 
-import type { PaymentMethod } from "@/lib/contracts";
+import type { FulfillmentType, PaymentMethod } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
-import { MAX_BUYER_NAME, MAX_FLAT_NUMBER } from "@/lib/validation";
+import {
+  MAX_BUYER_NAME,
+  MAX_BUYER_NOTE,
+  MAX_FLAT_NUMBER,
+  MAX_PICKUP_SLOT,
+} from "@/lib/validation";
 
+import { loadBuyerProfile, saveBuyerProfile } from "./buyerStorage";
 import { CheckoutSkeleton } from "./CheckoutSkeleton";
 import type {
   CheckoutFieldErrors,
@@ -29,11 +36,19 @@ import {
   generateIdempotencyKey,
   mapCheckoutApiError,
   mapNetworkError,
+  normalizeBuyerPhoneInput,
   parseOrderReceipt,
   validateCheckoutFields,
 } from "./checkoutUtils";
-import { DishArtwork } from "./DishArtwork";
+import { DishThumbnail } from "./DishThumbnail";
 import { OrderReceiptView } from "./OrderReceiptView";
+
+const PICKUP_SLOT_PRESETS = [
+  "In 15 mins",
+  "In 30 mins",
+  "Today 1:00 PM",
+  "Today 7:30 PM",
+] as const;
 
 /**
  * Buyer Checkout feature for DukaanLive.
@@ -49,18 +64,32 @@ export function Checkout({
   cart,
   onBack,
   onComplete,
+  isOpen = true,
+  onSubmitOverride,
 }: CheckoutProps): ReactElement {
   const [buyerName, setBuyerName] = useState("");
   const [flatNumber, setFlatNumber] = useState("");
+  const [fulfillmentType, setFulfillmentType] =
+    useState<FulfillmentType>("delivery");
+  const [pickupSlot, setPickupSlot] = useState<string>(PICKUP_SLOT_PRESETS[0]);
+  const [isCustomSlot, setIsCustomSlot] = useState(false);
+  const [buyerPhone, setBuyerPhone] = useState("");
+  const [buyerNote, setBuyerNote] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
 
   const [touched, setTouched] = useState<{
     buyerName: boolean;
     flatNumber: boolean;
+    pickupSlot: boolean;
+    buyerPhone: boolean;
+    buyerNote: boolean;
     paymentMethod: boolean;
   }>({
     buyerName: false,
     flatNumber: false,
+    pickupSlot: false,
+    buyerPhone: false,
+    buyerNote: false,
     paymentMethod: false,
   });
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -74,9 +103,13 @@ export function Checkout({
   const idempotencyRecordRef = useRef<{ signature: string; key: string } | null>(
     null,
   );
+  const prefilledRef = useRef(false);
 
   const buyerNameInputRef = useRef<HTMLInputElement>(null);
   const flatNumberInputRef = useRef<HTMLInputElement>(null);
+  const buyerPhoneInputRef = useRef<HTMLInputElement>(null);
+  const buyerNoteInputRef = useRef<HTMLTextAreaElement>(null);
+  const pickupSlotInputRef = useRef<HTMLInputElement>(null);
   const upiRadioRef = useRef<HTMLInputElement>(null);
 
   const headingId = useId();
@@ -84,22 +117,60 @@ export function Checkout({
   const buyerNameErrorId = useId();
   const flatNumberId = useId();
   const flatNumberErrorId = useId();
+  const pickupSlotId = useId();
+  const pickupSlotErrorId = useId();
+  const buyerPhoneId = useId();
+  const buyerPhoneErrorId = useId();
+  const buyerNoteId = useId();
+  const buyerNoteErrorId = useId();
   const paymentLegendId = useId();
   const paymentErrorId = useId();
 
+  useEffect(() => {
+    if (prefilledRef.current) return;
+    prefilledRef.current = true;
+    const saved = loadBuyerProfile();
+    if (!saved) return;
+    if (saved.buyerName) setBuyerName((cur) => cur || saved.buyerName);
+    if (saved.flatNumber && saved.flatNumber.toLowerCase() !== "pickup") {
+      setFlatNumber((cur) => cur || saved.flatNumber);
+    }
+    if (saved.buyerPhone) setBuyerPhone((cur) => cur || saved.buyerPhone);
+  }, []);
+
   const summary = useMemo(() => buildCartSummary(items, cart), [items, cart]);
   const shopName = useMemo(() => formatShopTitle(shopSlug), [shopSlug]);
+  const effectiveFlatNumber =
+    fulfillmentType === "pickup" ? "Pickup" : flatNumber;
+  const effectivePickupSlot =
+    fulfillmentType === "pickup" ? pickupSlot.trim() : "";
 
   const validation = useMemo(
     () =>
       validateCheckoutFields({
         shopSlug,
         buyerName,
-        flatNumber,
+        flatNumber: effectiveFlatNumber,
         paymentMethod,
         summary,
+        fulfillmentType,
+        pickupSlot: effectivePickupSlot,
+        buyerNote,
+        buyerPhone,
+        isOpen,
       }),
-    [shopSlug, buyerName, flatNumber, paymentMethod, summary],
+    [
+      shopSlug,
+      buyerName,
+      effectiveFlatNumber,
+      paymentMethod,
+      summary,
+      fulfillmentType,
+      effectivePickupSlot,
+      buyerNote,
+      buyerPhone,
+      isOpen,
+    ],
   );
 
   const visibleErrors: CheckoutFieldErrors = useMemo(() => {
@@ -110,8 +181,25 @@ export function Checkout({
     if ((submitAttempted || touched.buyerName) && validation.errors.buyerName) {
       next.buyerName = validation.errors.buyerName;
     }
-    if ((submitAttempted || touched.flatNumber) && validation.errors.flatNumber) {
+    if (
+      fulfillmentType !== "pickup" &&
+      (submitAttempted || touched.flatNumber) &&
+      validation.errors.flatNumber
+    ) {
       next.flatNumber = validation.errors.flatNumber;
+    }
+    if (
+      fulfillmentType === "pickup" &&
+      (submitAttempted || touched.pickupSlot) &&
+      validation.errors.pickupSlot
+    ) {
+      next.pickupSlot = validation.errors.pickupSlot;
+    }
+    if ((submitAttempted || touched.buyerPhone) && validation.errors.buyerPhone) {
+      next.buyerPhone = validation.errors.buyerPhone;
+    }
+    if ((submitAttempted || touched.buyerNote) && validation.errors.buyerNote) {
+      next.buyerNote = validation.errors.buyerNote;
     }
     if (
       (submitAttempted || touched.paymentMethod) &&
@@ -120,7 +208,7 @@ export function Checkout({
       next.paymentMethod = validation.errors.paymentMethod;
     }
     return next;
-  }, [submitAttempted, touched, validation.errors]);
+  }, [submitAttempted, touched, validation.errors, fulfillmentType]);
 
   if (receiptSnapshot) {
     return (
@@ -141,6 +229,18 @@ export function Checkout({
       flatNumberInputRef.current?.focus();
       return;
     }
+    if (errors.pickupSlot) {
+      pickupSlotInputRef.current?.focus();
+      return;
+    }
+    if (errors.buyerPhone) {
+      buyerPhoneInputRef.current?.focus();
+      return;
+    }
+    if (errors.buyerNote) {
+      buyerNoteInputRef.current?.focus();
+      return;
+    }
     if (errors.paymentMethod) {
       upiRadioRef.current?.focus();
     }
@@ -150,7 +250,14 @@ export function Checkout({
     if (inFlightRef.current) return;
 
     setSubmitAttempted(true);
-    setTouched({ buyerName: true, flatNumber: true, paymentMethod: true });
+    setTouched({
+      buyerName: true,
+      flatNumber: true,
+      pickupSlot: true,
+      buyerPhone: true,
+      buyerNote: true,
+      paymentMethod: true,
+    });
 
     if (!validation.valid) {
       focusFirstInvalidField(validation.errors);
@@ -161,8 +268,12 @@ export function Checkout({
       shopSlug,
       items: summary.normalizedCart,
       buyerName,
-      flatNumber,
+      flatNumber: effectiveFlatNumber,
       paymentMethod,
+      fulfillmentType,
+      pickupSlot: effectivePickupSlot,
+      buyerNote,
+      buyerPhone,
     });
 
     const idempotencyKey =
@@ -177,8 +288,12 @@ export function Checkout({
       idempotencyKey,
       items: summary.normalizedCart,
       buyerName,
-      flatNumber,
+      flatNumber: effectiveFlatNumber,
       paymentMethod,
+      fulfillmentType,
+      pickupSlot: effectivePickupSlot,
+      buyerNote,
+      buyerPhone,
     });
 
     if (!validatedPayload.ok) {
@@ -191,36 +306,49 @@ export function Checkout({
     setSubmissionError(null);
 
     try {
-      const response = await fetch(
-        `/api/shops/${encodeURIComponent(shopSlug)}/orders`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(validatedPayload.value),
-        },
-      );
-
-      const payload: unknown = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        const mapped = mapCheckoutApiError(
-          response.status,
-          extractApiErrorCode(payload),
+      let receiptPayload: unknown;
+      if (onSubmitOverride) {
+        receiptPayload = await onSubmitOverride(validatedPayload.value);
+      } else {
+        const response = await fetch(
+          `/api/shops/${encodeURIComponent(shopSlug)}/orders`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(validatedPayload.value),
+          },
         );
-        if (mapped.shouldRotateKey) {
-          idempotencyRecordRef.current = null;
+
+        const payload: unknown = await response.json().catch(() => null);
+
+        if (!response.ok) {
+          const mapped = mapCheckoutApiError(
+            response.status,
+            extractApiErrorCode(payload),
+          );
+          if (mapped.shouldRotateKey) {
+            idempotencyRecordRef.current = null;
+          }
+          setSubmissionError(mapped);
+          return;
         }
-        setSubmissionError(mapped);
+        receiptPayload = payload;
+      }
+
+      const receipt = parseOrderReceipt(receiptPayload);
+      if (!receipt) {
+        setSubmissionError(mapCheckoutApiError(500, "invalid_receipt"));
         return;
       }
 
-      const receipt = parseOrderReceipt(payload);
-      if (!receipt) {
-        setSubmissionError(
-          mapCheckoutApiError(response.status, "invalid_receipt"),
-        );
-        return;
-      }
+      saveBuyerProfile({
+        buyerName: validatedPayload.value.buyerName,
+        flatNumber:
+          fulfillmentType === "delivery"
+            ? validatedPayload.value.flatNumber
+            : flatNumber,
+        buyerPhone: normalizeBuyerPhoneInput(buyerPhone),
+      });
 
       setReceiptSnapshot({
         receipt,
@@ -228,6 +356,10 @@ export function Checkout({
         flatNumber: validatedPayload.value.flatNumber,
         paymentMethod: validatedPayload.value.paymentMethod,
         estimatedSubtotalPaise: summary.estimatedSubtotalPaise,
+        fulfillmentType,
+        pickupSlot: effectivePickupSlot || undefined,
+        buyerNote: validatedPayload.value.buyerNote,
+        buyerPhone: validatedPayload.value.buyerPhone,
       });
     } catch {
       setSubmissionError(mapNetworkError());
@@ -299,12 +431,15 @@ export function Checkout({
   }
 
   const estimatedTotalFormatted = formatPaise(summary.estimatedSubtotalPaise);
-  const canPlaceOrder = !isSubmitting && !summary.cartBlockingReason;
+  const canPlaceOrder =
+    !isSubmitting && !summary.cartBlockingReason && isOpen !== false;
   const ctaText = isSubmitting
     ? "Placing order…"
-    : submissionError
-      ? `Retry order · ${estimatedTotalFormatted}`
-      : `Place order · ${estimatedTotalFormatted}`;
+    : isOpen === false
+      ? "Shop is paused"
+      : submissionError
+        ? `Retry order · ${estimatedTotalFormatted}`
+        : `Place order · ${estimatedTotalFormatted}`;
 
   return (
     <section
@@ -371,15 +506,59 @@ export function Checkout({
                 </div>
               ) : null}
 
-              {/* Delivery Details Card */}
+              {/* Delivery / Pickup Details Card */}
               <div className="rounded-[1.35rem] border border-line bg-card p-5 shadow-[0_8px_28px_rgba(36,29,22,0.05)] sm:p-6">
                 <div className="border-b border-line pb-4">
                   <h2 className="font-serif text-xl font-semibold text-ink">
-                    Delivery details
+                    Order &amp; fulfillment details
                   </h2>
                   <p className="mt-1 text-xs text-ink-muted">
-                    Shared only with {shopName || "the kitchen"} so your order reaches the right door.
+                    Shared only with {shopName || "the kitchen"} so your order reaches you smoothly.
                   </p>
+                </div>
+
+                {/* Fulfillment Type Toggle */}
+                <div
+                  role="group"
+                  aria-label="Fulfillment method"
+                  className="mt-5 grid grid-cols-2 gap-2 rounded-2xl border border-line bg-cream/70 p-1.5"
+                >
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      setFulfillmentType("delivery");
+                      if (submissionError) setSubmissionError(null);
+                    }}
+                    aria-pressed={fulfillmentType === "delivery"}
+                    className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                      fulfillmentType === "delivery"
+                        ? "bg-[#12402b] text-[#fbf7f0] shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    Flat delivery
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      setFulfillmentType("pickup");
+                      if (!pickupSlot.trim()) {
+                        setPickupSlot(PICKUP_SLOT_PRESETS[0]);
+                        setIsCustomSlot(false);
+                      }
+                      if (submissionError) setSubmissionError(null);
+                    }}
+                    aria-pressed={fulfillmentType === "pickup"}
+                    className={`rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                      fulfillmentType === "pickup"
+                        ? "bg-[#12402b] text-[#fbf7f0] shadow-sm"
+                        : "text-ink-muted hover:text-ink"
+                    }`}
+                  >
+                    Self-pickup
+                  </button>
                 </div>
 
                 <div className="mt-5 grid gap-5 sm:grid-cols-2">
@@ -435,54 +614,255 @@ export function Checkout({
                     ) : null}
                   </div>
 
-                  {/* Flat Number */}
+                  {/* Flat Number (delivery) OR Pickup Slot (pickup) */}
+                  {fulfillmentType === "delivery" ? (
+                    <div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <label
+                          htmlFor={flatNumberId}
+                          className="text-sm font-semibold text-ink"
+                        >
+                          Flat / house number
+                        </label>
+                        <span className="text-[11px] text-ink-muted tabular-nums">
+                          {flatNumber.trim().length}/{MAX_FLAT_NUMBER}
+                        </span>
+                      </div>
+                      <input
+                        ref={flatNumberInputRef}
+                        id={flatNumberId}
+                        name="flatNumber"
+                        type="text"
+                        autoComplete="address-line2"
+                        required
+                        disabled={isSubmitting}
+                        maxLength={MAX_FLAT_NUMBER}
+                        value={flatNumber}
+                        onChange={(event) => {
+                          setFlatNumber(event.target.value);
+                          if (submissionError) setSubmissionError(null);
+                        }}
+                        onBlur={() =>
+                          setTouched((prev) => ({ ...prev, flatNumber: true }))
+                        }
+                        aria-invalid={Boolean(visibleErrors.flatNumber)}
+                        aria-describedby={
+                          visibleErrors.flatNumber
+                            ? flatNumberErrorId
+                            : undefined
+                        }
+                        placeholder="e.g. B-402"
+                        className={`mt-2 w-full rounded-xl border bg-cream/65 px-3.5 py-3 text-sm text-ink placeholder:text-ink-muted/65 transition focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-65 ${
+                          visibleErrors.flatNumber
+                            ? "border-danger focus:border-danger focus:ring-danger/25"
+                            : "border-line hover:border-[#cbbba3] focus:border-[#12402b] focus:ring-[#12402b]/20"
+                        }`}
+                      />
+                      {visibleErrors.flatNumber ? (
+                        <p
+                          id={flatNumberErrorId}
+                          role="alert"
+                          className="mt-1.5 text-xs font-medium text-danger"
+                        >
+                          {visibleErrors.flatNumber}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-sm font-semibold text-ink">
+                          Pickup slot
+                        </span>
+                        <span className="text-[11px] text-ink-muted">
+                          Optional
+                        </span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {PICKUP_SLOT_PRESETS.map((slot) => {
+                          const active = !isCustomSlot && pickupSlot === slot;
+                          return (
+                            <button
+                              key={slot}
+                              type="button"
+                              disabled={isSubmitting}
+                              onClick={() => {
+                                setIsCustomSlot(false);
+                                setPickupSlot(slot);
+                                if (submissionError) setSubmissionError(null);
+                              }}
+                              aria-pressed={active}
+                              className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                                active
+                                  ? "border-[#12402b] bg-[#12402b] text-[#fbf7f0]"
+                                  : "border-line bg-cream/70 text-ink hover:border-[#12402b]/40"
+                              }`}
+                            >
+                              {slot}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            setIsCustomSlot(true);
+                            if (
+                              PICKUP_SLOT_PRESETS.includes(
+                                pickupSlot as (typeof PICKUP_SLOT_PRESETS)[number],
+                              )
+                            ) {
+                              setPickupSlot("");
+                            }
+                            window.setTimeout(
+                              () => pickupSlotInputRef.current?.focus(),
+                              0,
+                            );
+                          }}
+                          aria-pressed={isCustomSlot}
+                          className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                            isCustomSlot
+                              ? "border-[#12402b] bg-[#12402b] text-[#fbf7f0]"
+                              : "border-line bg-cream/70 text-ink hover:border-[#12402b]/40"
+                          }`}
+                        >
+                          Custom
+                        </button>
+                      </div>
+                      {isCustomSlot ? (
+                        <input
+                          ref={pickupSlotInputRef}
+                          id={pickupSlotId}
+                          name="pickupSlot"
+                          type="text"
+                          disabled={isSubmitting}
+                          maxLength={MAX_PICKUP_SLOT}
+                          value={pickupSlot}
+                          onChange={(event) => {
+                            setPickupSlot(event.target.value);
+                            if (submissionError) setSubmissionError(null);
+                          }}
+                          onBlur={() =>
+                            setTouched((prev) => ({ ...prev, pickupSlot: true }))
+                          }
+                          aria-invalid={Boolean(visibleErrors.pickupSlot)}
+                          aria-describedby={
+                            visibleErrors.pickupSlot
+                              ? pickupSlotErrorId
+                              : undefined
+                          }
+                          placeholder="e.g. Today 6:15 PM"
+                          className="mt-2 w-full rounded-xl border border-line bg-cream/65 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/65 transition focus:border-[#12402b] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#12402b]/20"
+                        />
+                      ) : null}
+                      {visibleErrors.pickupSlot ? (
+                        <p
+                          id={pickupSlotErrorId}
+                          role="alert"
+                          className="mt-1.5 text-xs font-medium text-danger"
+                        >
+                          {visibleErrors.pickupSlot}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {/* Optional Buyer Phone */}
                   <div>
                     <div className="flex items-baseline justify-between gap-2">
                       <label
-                        htmlFor={flatNumberId}
+                        htmlFor={buyerPhoneId}
                         className="text-sm font-semibold text-ink"
                       >
-                        Flat / house number
+                        Phone number
                       </label>
-                      <span className="text-[11px] text-ink-muted tabular-nums">
-                        {flatNumber.trim().length}/{MAX_FLAT_NUMBER}
+                      <span className="text-[11px] text-ink-muted">
+                        Optional
                       </span>
                     </div>
                     <input
-                      ref={flatNumberInputRef}
-                      id={flatNumberId}
-                      name="flatNumber"
-                      type="text"
-                      autoComplete="address-line2"
-                      required
+                      ref={buyerPhoneInputRef}
+                      id={buyerPhoneId}
+                      name="buyerPhone"
+                      type="tel"
+                      autoComplete="tel"
                       disabled={isSubmitting}
-                      maxLength={MAX_FLAT_NUMBER}
-                      value={flatNumber}
+                      value={buyerPhone}
                       onChange={(event) => {
-                        setFlatNumber(event.target.value);
+                        setBuyerPhone(event.target.value);
                         if (submissionError) setSubmissionError(null);
                       }}
                       onBlur={() =>
-                        setTouched((prev) => ({ ...prev, flatNumber: true }))
+                        setTouched((prev) => ({ ...prev, buyerPhone: true }))
                       }
-                      aria-invalid={Boolean(visibleErrors.flatNumber)}
+                      aria-invalid={Boolean(visibleErrors.buyerPhone)}
                       aria-describedby={
-                        visibleErrors.flatNumber ? flatNumberErrorId : undefined
+                        visibleErrors.buyerPhone ? buyerPhoneErrorId : undefined
                       }
-                      placeholder="e.g. B-402"
+                      placeholder="10-digit mobile or +91..."
                       className={`mt-2 w-full rounded-xl border bg-cream/65 px-3.5 py-3 text-sm text-ink placeholder:text-ink-muted/65 transition focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-65 ${
-                        visibleErrors.flatNumber
+                        visibleErrors.buyerPhone
                           ? "border-danger focus:border-danger focus:ring-danger/25"
                           : "border-line hover:border-[#cbbba3] focus:border-[#12402b] focus:ring-[#12402b]/20"
                       }`}
                     />
-                    {visibleErrors.flatNumber ? (
+                    {visibleErrors.buyerPhone ? (
                       <p
-                        id={flatNumberErrorId}
+                        id={buyerPhoneErrorId}
                         role="alert"
                         className="mt-1.5 text-xs font-medium text-danger"
                       >
-                        {visibleErrors.flatNumber}
+                        {visibleErrors.buyerPhone}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {/* Optional Order Note */}
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label
+                        htmlFor={buyerNoteId}
+                        className="text-sm font-semibold text-ink"
+                      >
+                        Order note
+                      </label>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {buyerNote.trim().length}/{MAX_BUYER_NOTE}
+                      </span>
+                    </div>
+                    <textarea
+                      ref={buyerNoteInputRef}
+                      id={buyerNoteId}
+                      name="buyerNote"
+                      rows={2}
+                      disabled={isSubmitting}
+                      maxLength={MAX_BUYER_NOTE}
+                      value={buyerNote}
+                      onChange={(event) => {
+                        setBuyerNote(event.target.value);
+                        if (submissionError) setSubmissionError(null);
+                      }}
+                      onBlur={() =>
+                        setTouched((prev) => ({ ...prev, buyerNote: true }))
+                      }
+                      aria-invalid={Boolean(visibleErrors.buyerNote)}
+                      aria-describedby={
+                        visibleErrors.buyerNote ? buyerNoteErrorId : undefined
+                      }
+                      placeholder="e.g. Less spicy, leave at security (optional)"
+                      className={`mt-2 w-full resize-none rounded-xl border bg-cream/65 px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/65 transition focus:bg-white focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-65 ${
+                        visibleErrors.buyerNote
+                          ? "border-danger focus:border-danger focus:ring-danger/25"
+                          : "border-line hover:border-[#cbbba3] focus:border-[#12402b] focus:ring-[#12402b]/20"
+                      }`}
+                    />
+                    {visibleErrors.buyerNote ? (
+                      <p
+                        id={buyerNoteErrorId}
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-danger"
+                      >
+                        {visibleErrors.buyerNote}
                       </p>
                     ) : null}
                   </div>
@@ -625,7 +1005,9 @@ export function Checkout({
                         </span>
                       </span>
                       <span className="mt-1 block text-xs leading-relaxed text-ink-muted">
-                        Hand cash directly when your order arrives at your flat.
+                        {fulfillmentType === "pickup"
+                          ? "Pay in cash when you pick up your order."
+                          : "Hand cash directly when your order arrives at your flat."}
                       </span>
                     </span>
                   </label>
@@ -729,7 +1111,11 @@ export function Checkout({
                       className="flex items-start justify-between gap-3.5 py-3.5 first:pt-1 last:pb-1"
                     >
                       <div className="flex min-w-0 items-start gap-3">
-                        <DishArtwork itemId={line.itemId} name={line.name} />
+                        <DishThumbnail
+                          itemId={line.itemId}
+                          name={line.name}
+                          imageUrl={line.imageUrl}
+                        />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="text-sm font-semibold text-ink">
@@ -827,17 +1213,23 @@ export function Checkout({
                 data-testid="place-order-mobile"
                 className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#12402b] px-4 py-3.5 text-sm font-semibold text-[#fbf7f0] shadow-[0_6px_18px_rgba(18,64,43,0.26)] transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
               >
-                {isSubmitting ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
-                    />
-                    <span>Placing order…</span>
-                  </>
-                ) : (
-                  <span>{submissionError ? "Try again" : "Place order"}</span>
-                )}
+                  {isSubmitting ? (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                      />
+                      <span>Placing order…</span>
+                    </>
+                  ) : (
+                    <span>
+                      {isOpen === false
+                        ? "Shop paused"
+                        : submissionError
+                          ? "Try again"
+                          : "Place order"}
+                    </span>
+                  )}
               </button>
             </div>
           </div>

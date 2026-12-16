@@ -3,30 +3,47 @@
 import { useId, useState, type FormEvent } from "react";
 
 import { useSpeechRecognition } from "@/features/menu-input/useSpeechRecognition";
-import type { ShopMenu } from "@/lib/contracts";
+import type { DietaryTag, ShopMenu } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
+  DIETARY_TAGS,
+  MAX_CATEGORY,
+  MAX_IMAGE_URL,
   MAX_ITEM_DESCRIPTION,
   MAX_ITEM_NAME,
   MAX_PRICE_PAISE,
   MAX_PROPOSAL_TEXT,
   MAX_STOCK,
   MIN_PRICE_PAISE,
+  isSafeImageUrl,
 } from "@/lib/validation";
 
 import { addShopProduct, fillProductDraft } from "./api";
+import { compressImageFileToDataUri } from "./imageUpload";
 import {
+  addProductToMenuFixture,
+  dietaryLabel,
   formatRupeesInput,
   parseRupeesToPaise,
   parseStockInput,
 } from "./menuDraft";
 
 export type AddProductPanelProps = {
-  shopSlug: string;
-  /** Set when adding is not safe right now (draft changes, fixture mode ...). */
+  menu: ShopMenu;
+  isFixtureMode?: boolean;
+  /** Set when adding is not safe right now (e.g. unpublished draft changes). */
   disabledReason: string | null;
   onAdded: (menu: ShopMenu) => void;
 };
+
+const SUGGESTED_CATEGORIES = [
+  "Tiffin",
+  "Rice & Mains",
+  "Snacks",
+  "Sweets",
+  "Bakery",
+  "Beverages",
+];
 
 /**
  * Adds one product to the seller's catalog.
@@ -36,7 +53,8 @@ export type AddProductPanelProps = {
  * replaces the local menu with the server's response.
  */
 export function AddProductPanel({
-  shopSlug,
+  menu,
+  isFixtureMode = false,
   disabledReason,
   onAdded,
 }: AddProductPanelProps) {
@@ -44,6 +62,10 @@ export function AddProductPanel({
   const descriptionId = useId();
   const priceId = useId();
   const stockId = useId();
+  const categoryId = useId();
+  const categoryListId = useId();
+  const imageUrlId = useId();
+  const imageFileId = useId();
   const noteId = useId();
   const speechHelpId = useId();
 
@@ -52,6 +74,10 @@ export function AddProductPanel({
   const [description, setDescription] = useState("");
   const [priceInput, setPriceInput] = useState("");
   const [stockInput, setStockInput] = useState("");
+  const [category, setCategory] = useState("");
+  const [dietary, setDietary] = useState<DietaryTag>("veg");
+  const [imageUrl, setImageUrl] = useState("");
+  const [imageError, setImageError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +98,8 @@ export function AddProductPanel({
   const stock = parseStockInput(stockInput);
   const trimmedName = name.trim();
   const trimmedDescription = description.trim();
+  const trimmedCategory = category.trim();
+  const trimmedImageUrl = imageUrl.trim();
 
   const nameError =
     trimmedName.length === 0
@@ -82,6 +110,10 @@ export function AddProductPanel({
   const descriptionError =
     trimmedDescription.length > MAX_ITEM_DESCRIPTION
       ? `Use at most ${MAX_ITEM_DESCRIPTION} characters.`
+      : null;
+  const categoryError =
+    trimmedCategory.length > MAX_CATEGORY
+      ? `Use at most ${MAX_CATEGORY} characters.`
       : null;
   const priceError =
     priceInput.trim().length === 0
@@ -95,8 +127,45 @@ export function AddProductPanel({
       : stock === null
         ? `Enter a whole number from 0 to ${MAX_STOCK.toLocaleString("en-IN")}.`
         : null;
+  const urlValidationError =
+    trimmedImageUrl.length > 0 && !isSafeImageUrl(trimmedImageUrl)
+      ? "Use an https:// image URL or upload a photo under 250 KB."
+      : null;
 
   const blocked = disabledReason !== null;
+
+  const existingCategories = Array.from(
+    new Set([
+      ...menu.items
+        .map((item) => item.category?.trim() ?? "")
+        .filter((c) => c.length > 0),
+      ...SUGGESTED_CATEGORIES,
+    ]),
+  );
+
+  async function handlePhotoUpload(file: File | undefined) {
+    if (!file) return;
+    setImageError(null);
+    const result = await compressImageFileToDataUri(file, { maxDimension: 520 });
+    if (!result.ok) {
+      setImageError(result.error);
+      return;
+    }
+    setImageUrl(result.dataUrl);
+  }
+
+  function resetForm() {
+    setName("");
+    setDescription("");
+    setPriceInput("");
+    setStockInput("");
+    setCategory("");
+    setDietary("veg");
+    setImageUrl("");
+    setImageError(null);
+    setNote("");
+    setShowErrors(false);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,28 +177,47 @@ export function AddProductPanel({
     setFillNotice(null);
     setFillError(null);
 
-    if (nameError || descriptionError || priceError || stockError) return;
+    if (
+      nameError ||
+      descriptionError ||
+      categoryError ||
+      priceError ||
+      stockError ||
+      urlValidationError
+    ) {
+      return;
+    }
     if (pricePaise === null || stock === null) return;
 
-    setSubmitting(true);
-    const result = await addShopProduct(shopSlug, {
+    const payload = {
       name: trimmedName,
       description: trimmedDescription,
       pricePaise,
       stock,
-    });
+      ...(trimmedCategory.length > 0 ? { category: trimmedCategory } : {}),
+      dietary,
+      ...(trimmedImageUrl.length > 0 ? { imageUrl: trimmedImageUrl } : {}),
+    };
+
+    if (isFixtureMode) {
+      const nextMenu = addProductToMenuFixture(menu, payload);
+      onAdded(nextMenu);
+      setSuccess(
+        `Added “${trimmedName}” to your catalog (Revision ${nextMenu.revision} · Fixture mode).`,
+      );
+      resetForm();
+      return;
+    }
+
+    setSubmitting(true);
+    const result = await addShopProduct(menu.slug, payload);
 
     if (result.kind === "ok") {
       onAdded(result.data);
       setSuccess(
         `Added “${trimmedName}” to your catalog. Your shop is now at revision ${result.data.revision}.`,
       );
-      setName("");
-      setDescription("");
-      setPriceInput("");
-      setStockInput("");
-      setNote("");
-      setShowErrors(false);
+      resetForm();
     } else if (result.kind === "unauthenticated") {
       setError("Your seller session expired. Sign in again to add products.");
     } else if (result.kind === "fixture_fallback") {
@@ -160,7 +248,7 @@ export function AddProductPanel({
     setError(null);
     setSuccess(null);
 
-    const result = await fillProductDraft(shopSlug, trimmedNote);
+    const result = await fillProductDraft(menu.slug, trimmedNote);
 
     if (result.kind === "ok") {
       const filled: string[] = [];
@@ -192,7 +280,7 @@ export function AddProductPanel({
       );
     } else if (result.kind === "fixture_fallback") {
       setFillError(
-        "Filling from a note needs the live backend. This preview cannot save.",
+        "Filling from a note needs the live backend. Type the details below or use Batch Import.",
       );
     } else if (result.kind === "no_shop") {
       setFillError("This account has no shop yet. Finish shop setup first.");
@@ -220,8 +308,8 @@ export function AddProductPanel({
             Add a product
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[#68412D]">
-            New items appear on your shop link straight away. Price and stock
-            changes to existing items are still made below.
+            New items appear on your shop link straight away. Existing items can
+            be edited below.
           </p>
         </div>
       </div>
@@ -391,6 +479,65 @@ export function AddProductPanel({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
+                htmlFor={categoryId}
+                className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+              >
+                Category <span className="normal-case tracking-normal">(optional)</span>
+              </label>
+              <input
+                id={categoryId}
+                type="text"
+                list={categoryListId}
+                maxLength={MAX_CATEGORY}
+                value={category}
+                onChange={(event) => setCategory(event.target.value)}
+                placeholder="Tiffin"
+                className="mt-1.5 min-h-11 w-full rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-3 text-sm text-[#30180F] focus:border-[#C58B45] focus:outline-none focus:ring-2 focus:ring-[#C58B45]/25"
+              />
+              <datalist id={categoryListId}>
+                {existingCategories.map((cat) => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
+              {showErrors && categoryError ? (
+                <p className="mt-1 text-xs font-medium text-[#C47756]">{categoryError}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
+                Dietary type
+              </span>
+              <div
+                className="mt-1.5 grid grid-cols-3 gap-1 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-1"
+                role="group"
+                aria-label="Dietary type"
+              >
+                {DIETARY_TAGS.map((tag) => {
+                  const active = dietary === tag;
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setDietary(tag)}
+                      className={`min-h-9 rounded-xl px-2 text-xs font-semibold transition-colors ${
+                        active
+                          ? "bg-[#30180F] text-[#FFF6E9]"
+                          : "text-[#68412D] hover:text-[#30180F]"
+                      }`}
+                    >
+                      {dietaryLabel(tag)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
                 htmlFor={priceId}
                 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
               >
@@ -456,6 +603,71 @@ export function AddProductPanel({
                 </p>
               )}
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-3.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
+              Dish photo <span className="normal-case">(optional)</span>
+            </p>
+            <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor={imageFileId} className="block text-xs text-[#68412D]">
+                  Upload photo (auto-resized under 250 KB)
+                </label>
+                <input
+                  id={imageFileId}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    void handlePhotoUpload(file);
+                    event.target.value = "";
+                  }}
+                  className="mt-1 block w-full text-xs text-[#68412D] file:mr-2.5 file:rounded-xl file:border file:border-[#E8D5B9] file:bg-[#FFFDF9] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-[#30180F]"
+                />
+              </div>
+              <div>
+                <label htmlFor={imageUrlId} className="block text-xs text-[#68412D]">
+                  Or paste an https:// image URL
+                </label>
+                <input
+                  id={imageUrlId}
+                  type="url"
+                  maxLength={MAX_IMAGE_URL}
+                  value={imageUrl.startsWith("data:") ? "" : imageUrl}
+                  onChange={(event) => {
+                    setImageError(null);
+                    setImageUrl(event.target.value);
+                  }}
+                  placeholder="https://..."
+                  className="mt-1 min-h-9 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-2.5 text-xs text-[#30180F]"
+                />
+              </div>
+            </div>
+            {imageError || (showErrors && urlValidationError) ? (
+              <p className="mt-1.5 text-xs font-medium text-[#C47756]">
+                {imageError ?? urlValidationError}
+              </p>
+            ) : null}
+            {imageUrl && isSafeImageUrl(trimmedImageUrl) ? (
+              <div className="mt-2.5 flex items-center gap-3">
+                <img
+                  src={trimmedImageUrl}
+                  alt="Dish preview"
+                  className="h-12 w-12 rounded-xl border border-[#E8D5B9] object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageUrl("");
+                    setImageError(null);
+                  }}
+                  className="text-xs font-semibold text-[#C47756] underline"
+                >
+                  Remove photo
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">

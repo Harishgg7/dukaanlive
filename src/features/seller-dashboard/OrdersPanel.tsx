@@ -12,6 +12,7 @@ import { formatPaise } from "@/lib/money";
 import type { ConflictAlert, OrderFilter } from "./types";
 
 export type OrdersPanelProps = {
+  shopSlug?: string;
   orders: SellerOrder[];
   busyOrderIds: Record<string, "confirm" | "reject" | "payment" | undefined>;
   orderErrors: Record<string, string | undefined>;
@@ -68,6 +69,73 @@ function sortOrders(orders: SellerOrder[]): SellerOrder[] {
   });
 }
 
+function csvCell(value: string): string {
+  const safe = /^[=@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function exportOrdersCsv(orders: SellerOrder[], shopSlug: string): void {
+  const headers = [
+    "Order ID",
+    "Created At",
+    "Status",
+    "Fulfillment",
+    "Pickup Slot",
+    "Buyer Name",
+    "Flat / Location",
+    "Buyer Phone",
+    "Buyer Note",
+    "Items",
+    "Payment Method",
+    "Payment Status",
+    "Total (INR)",
+  ];
+
+  const rows = orders.map((order) => {
+    const itemsText = order.lines
+      .map((line) => `${line.quantity}x ${line.name}`)
+      .join("; ");
+    const fulfillment =
+      order.fulfillmentType === "pickup" ? "Self-pickup" : "Flat delivery";
+    return [
+      order.orderId,
+      order.createdAt,
+      order.status,
+      fulfillment,
+      order.pickupSlot ?? "",
+      order.buyerName,
+      order.flatNumber,
+      order.buyerPhone ?? "",
+      order.buyerNote ?? "",
+      itemsText,
+      order.paymentMethod.toUpperCase(),
+      order.paymentStatus,
+      (order.totalPaise / 100).toFixed(2),
+    ]
+      .map(csvCell)
+      .join(",");
+  });
+
+  const csvContent = [headers.map(csvCell).join(","), ...rows].join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const objectUrl = URL.createObjectURL(blob);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `${shopSlug || "dukaanlive"}-orders-${dateStamp}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+function buildBuyerWhatsAppUrl(phone: string, order: SellerOrder): string {
+  const digits = phone.replace(/[^0-9]/g, "");
+  const shortId = order.orderId.slice(0, 8).toUpperCase();
+  const message = `Hi ${order.buyerName}, update on your order #${shortId} (${formatPaise(order.totalPaise)}):`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
 function OrderCard({
   order,
   busyState,
@@ -87,6 +155,10 @@ function OrderCard({
 }) {
   const isBusy = Boolean(busyState);
   const shortId = order.orderId.slice(0, 8).toUpperCase();
+  const isPickup = order.fulfillmentType === "pickup";
+  const buyerPhone = order.buyerPhone?.trim() ?? "";
+  const buyerNote = order.buyerNote?.trim() ?? "";
+  const pickupSlot = order.pickupSlot?.trim() ?? "";
 
   return (
     <li
@@ -103,7 +175,9 @@ function OrderCard({
               {order.buyerName}
             </h3>
             <span className="rounded-full border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 py-0.5 text-xs font-semibold text-[#30180F]">
-              Flat {order.flatNumber}
+              {isPickup
+                ? `Self-pickup${pickupSlot ? ` · ${pickupSlot}` : ""}`
+                : `Flat delivery · ${order.flatNumber}`}
             </span>
           </div>
           <p className="mt-1 text-xs font-medium text-[#68412D]">
@@ -120,6 +194,34 @@ function OrderCard({
           {statusLabel(order.status)}
         </span>
       </div>
+
+      {buyerNote || buyerPhone ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8D5B9]/80 bg-[#FFFDF9] px-3.5 py-2 text-xs text-[#68412D]">
+          <div className="min-w-0 space-y-0.5">
+            {buyerNote ? (
+              <p className="break-words text-[#30180F]">
+                <strong className="font-semibold">Note:</strong> {buyerNote}
+              </p>
+            ) : null}
+            {buyerPhone ? (
+              <p className="font-mono text-[11px] text-[#68412D]">
+                Phone: {buyerPhone}
+              </p>
+            ) : null}
+          </div>
+
+          {buyerPhone ? (
+            <a
+              href={buildBuyerWhatsAppUrl(buyerPhone, order)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-9 shrink-0 items-center rounded-xl border border-[#C58B45]/50 bg-[#FFF6E9] px-3 text-xs font-semibold text-[#30180F] no-underline hover:bg-[#E8D5B9]/50"
+            >
+              WhatsApp buyer
+            </a>
+          ) : null}
+        </div>
+      ) : null}
 
       <ul className="mt-4 divide-y divide-[#E8D5B9]/70 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-3.5">
         {order.lines.map((line) => (
@@ -244,6 +346,7 @@ function OrderCard({
 }
 
 export function OrdersPanel({
+  shopSlug = "dukaanlive",
   orders,
   busyOrderIds,
   orderErrors,
@@ -255,6 +358,7 @@ export function OrdersPanel({
 }: OrdersPanelProps) {
   const headingId = useId();
   const [filter, setFilter] = useState<OrderFilter>("all");
+  const [includePendingPrep, setIncludePendingPrep] = useState(false);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -271,6 +375,86 @@ export function OrdersPanel({
       }
     }
     return { all: orders.length, pending, confirmed, rejected, unpaid };
+  }, [orders]);
+
+  const kitchenPrep = useMemo(() => {
+    const quantities = new Map<string, { itemId: string; name: string; quantity: number }>();
+    let orderCount = 0;
+
+    for (const order of orders) {
+      const included =
+        order.status === "confirmed" ||
+        (includePendingPrep && order.status === "pending");
+      if (!included) continue;
+      orderCount += 1;
+
+      for (const line of order.lines) {
+        const existing = quantities.get(line.itemId);
+        if (existing) {
+          existing.quantity += line.quantity;
+        } else {
+          quantities.set(line.itemId, {
+            itemId: line.itemId,
+            name: line.name,
+            quantity: line.quantity,
+          });
+        }
+      }
+    }
+
+    const items = Array.from(quantities.values()).sort(
+      (a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name),
+    );
+    const totalUnits = items.reduce((sum, item) => sum + item.quantity, 0);
+    return { items, totalUnits, orderCount };
+  }, [orders, includePendingPrep]);
+
+  const settlement = useMemo(() => {
+    let confirmedTotalPaise = 0;
+    let confirmedCount = 0;
+    let upiPaise = 0;
+    let upiCount = 0;
+    let codPaise = 0;
+    let codCount = 0;
+    let paidPaise = 0;
+    let paidCount = 0;
+    let unpaidPaise = 0;
+    let unpaidCount = 0;
+
+    for (const order of orders) {
+      if (order.status !== "confirmed") continue;
+      confirmedTotalPaise += order.totalPaise;
+      confirmedCount += 1;
+
+      if (order.paymentMethod === "upi") {
+        upiPaise += order.totalPaise;
+        upiCount += 1;
+      } else {
+        codPaise += order.totalPaise;
+        codCount += 1;
+      }
+
+      if (order.paymentStatus === "paid") {
+        paidPaise += order.totalPaise;
+        paidCount += 1;
+      } else {
+        unpaidPaise += order.totalPaise;
+        unpaidCount += 1;
+      }
+    }
+
+    return {
+      confirmedTotalPaise,
+      confirmedCount,
+      upiPaise,
+      upiCount,
+      codPaise,
+      codCount,
+      paidPaise,
+      paidCount,
+      unpaidPaise,
+      unpaidCount,
+    };
   }, [orders]);
 
   const visibleOrders = useMemo(() => {
@@ -311,6 +495,118 @@ export function OrdersPanel({
           </div>
         </div>
       ) : null}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-4 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C58B45]">
+                Kitchen Prep
+              </p>
+              <h3 className="mt-0.5 font-serif text-base font-semibold text-[#30180F]">
+                To Pack Now
+              </h3>
+            </div>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 py-1 text-[11px] font-semibold text-[#30180F]">
+              <input
+                type="checkbox"
+                checked={includePendingPrep}
+                onChange={(event) => setIncludePendingPrep(event.target.checked)}
+                className="h-3.5 w-3.5 accent-[#30180F]"
+              />
+              Include pending
+            </label>
+          </div>
+
+          {kitchenPrep.items.length === 0 ? (
+            <p className="mt-3 text-xs text-[#68412D]">
+              No {includePendingPrep ? "active" : "confirmed"} orders to pack right now.
+            </p>
+          ) : (
+            <>
+              <ul className="mt-3 space-y-1.5 text-xs">
+                {kitchenPrep.items.map((item) => (
+                  <li
+                    key={item.itemId}
+                    className="flex items-center justify-between rounded-xl border border-[#E8D5B9]/80 bg-[#FFF6E9] px-3 py-1.5"
+                  >
+                    <span className="font-medium text-[#30180F]">{item.name}</span>
+                    <strong className="font-semibold tabular-nums text-[#30180F]">
+                      {item.quantity}×
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2.5 text-[11px] font-medium text-[#68412D]">
+                {kitchenPrep.totalUnits} total{" "}
+                {kitchenPrep.totalUnits === 1 ? "portion" : "portions"} across{" "}
+                {kitchenPrep.orderCount}{" "}
+                {kitchenPrep.orderCount === 1 ? "order" : "orders"}
+              </p>
+            </>
+          )}
+        </div>
+
+        <div className="rounded-3xl border border-[#E8D5B9] bg-[#FFFDF9] p-4 shadow-xs">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C58B45]">
+                Daily Settlement
+              </p>
+              <h3 className="mt-0.5 font-serif text-base font-semibold text-[#30180F]">
+                {formatPaise(settlement.confirmedTotalPaise)}
+              </h3>
+              <p className="text-[11px] text-[#68412D]">
+                From {settlement.confirmedCount} confirmed{" "}
+                {settlement.confirmedCount === 1 ? "order" : "orders"}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={orders.length === 0}
+              onClick={() => exportOrdersCsv(orders, shopSlug)}
+              className="min-h-9 rounded-xl border border-[#E8D5B9] bg-[#FFF6E9] px-3 text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/50 disabled:opacity-45"
+            >
+              Export CSV
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-xl border border-[#E8D5B9]/80 bg-[#FFF6E9] px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
+                UPI ({settlement.upiCount})
+              </p>
+              <p className="mt-0.5 font-semibold tabular-nums text-[#30180F]">
+                {formatPaise(settlement.upiPaise)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#E8D5B9]/80 bg-[#FFF6E9] px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
+                COD ({settlement.codCount})
+              </p>
+              <p className="mt-0.5 font-semibold tabular-nums text-[#30180F]">
+                {formatPaise(settlement.codPaise)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#C58B45]/45 bg-[#C58B45]/12 px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
+                Paid ({settlement.paidCount})
+              </p>
+              <p className="mt-0.5 font-semibold tabular-nums text-[#30180F]">
+                {formatPaise(settlement.paidPaise)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[#C47756]/40 bg-[#C47756]/10 px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
+                Unpaid ({settlement.unpaidCount})
+              </p>
+              <p className="mt-0.5 font-semibold tabular-nums text-[#30180F]">
+                {formatPaise(settlement.unpaidPaise)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <div className="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>

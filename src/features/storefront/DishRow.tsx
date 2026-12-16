@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 
-import { DishArtwork } from "@/features/checkout/DishArtwork";
-import type { ShopItem } from "@/lib/contracts";
+import { DishThumbnail } from "@/features/checkout/DishThumbnail";
+import type { DietaryTag, ShopItem } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import { MAX_ORDER_LINES, MAX_ORDER_QUANTITY } from "@/lib/validation";
 
@@ -13,9 +13,52 @@ type DishRowProps = {
   totalQuantity: number;
   lineCount: number;
   priceChanged: boolean;
+  shopPaused?: boolean;
   onAdd: () => void;
   onRemove: () => void;
 };
+
+const DIETARY_META: Record<
+  DietaryTag,
+  { label: string; border: string; fill: string; text: string }
+> = {
+  veg: {
+    label: "Veg",
+    border: "border-[#1c7a4a]",
+    fill: "bg-[#1c7a4a]",
+    text: "text-[#1c7a4a]",
+  },
+  egg: {
+    label: "Egg",
+    border: "border-[#b4530a]",
+    fill: "bg-[#d97706]",
+    text: "text-[#9a5b00]",
+  },
+  non_veg: {
+    label: "Non-veg",
+    border: "border-[#a12a1f]",
+    fill: "bg-[#a12a1f]",
+    text: "text-[#a12a1f]",
+  },
+};
+
+export function DietaryBadge({ dietary }: { dietary: DietaryTag }): ReactElement {
+  const meta = DIETARY_META[dietary];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${meta.text}`}
+      title={meta.label}
+    >
+      <span
+        aria-hidden="true"
+        className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded-[3px] border-[1.5px] bg-white ${meta.border}`}
+      >
+        <span className={`h-1.5 w-1.5 rounded-full ${meta.fill}`} />
+      </span>
+      <span>{meta.label}</span>
+    </span>
+  );
+}
 
 export function DishRow({
   item,
@@ -23,6 +66,7 @@ export function DishRow({
   totalQuantity,
   lineCount,
   priceChanged,
+  shopPaused = false,
   onAdd,
   onRemove,
 }: DishRowProps): ReactElement {
@@ -30,6 +74,7 @@ export function DishRow({
   const soldOut = limit === 0;
   const lowStock = !soldOut && item.stock <= 4;
   const canAdd =
+    !shopPaused &&
     !soldOut &&
     quantity < limit &&
     totalQuantity < MAX_ORDER_QUANTITY &&
@@ -49,14 +94,22 @@ export function DishRow({
   return (
     <li className="flex gap-4 px-4 py-5 sm:gap-5 sm:px-6 sm:py-6">
       <div className="h-24 w-24 shrink-0 self-start overflow-hidden rounded-2xl [&>div]:h-full [&>div]:w-full sm:h-28 sm:w-28">
-        <DishArtwork itemId={item.id} name={item.name} />
+        <DishThumbnail
+          itemId={item.id}
+          name={item.name}
+          imageUrl={item.imageUrl}
+          fill
+        />
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 className="font-serif text-lg font-semibold leading-snug tracking-tight text-ink sm:text-xl">
-            {item.name}
-          </h3>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {item.dietary ? <DietaryBadge dietary={item.dietary} /> : null}
+            <h3 className="font-serif text-lg font-semibold leading-snug tracking-tight text-ink sm:text-xl">
+              {item.name}
+            </h3>
+          </div>
           <p className="font-serif text-lg font-semibold tabular-nums text-ink sm:text-xl">
             {formatPaise(item.pricePaise)}
           </p>
@@ -69,7 +122,7 @@ export function DishRow({
         ) : null}
 
         <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
               <span
                 aria-hidden="true"
@@ -77,6 +130,11 @@ export function DishRow({
               />
               {availability}
             </span>
+            {item.category?.trim() ? (
+              <span className="rounded-full border border-line bg-cream px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                {item.category.trim()}
+              </span>
+            ) : null}
             {priceChanged ? (
               <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-brand">
                 Price updated

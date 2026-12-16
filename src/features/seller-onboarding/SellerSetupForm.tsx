@@ -8,9 +8,12 @@ import { createShopAction } from "@/app/seller/setup/actions";
 import type { SetupFieldErrors, SetupState } from "@/app/seller/setup/types";
 import { TiffinMark } from "@/features/storefront/artwork";
 import {
+  MAX_ORDER_HOURS,
   MAX_SHOP_NAME,
+  MAX_UPI_ID,
   isE164Phone,
   isShopSlug,
+  isValidUpiId,
   normalizeShopSlug,
   suggestShopSlug,
 } from "@/lib/validation";
@@ -24,6 +27,8 @@ export function SellerSetupForm() {
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
   const [phone, setPhone] = useState("");
+  const [upiId, setUpiId] = useState("");
+  const [orderHours, setOrderHours] = useState("");
   const [localErrors, setLocalErrors] = useState<SetupFieldErrors>({});
 
   const [editedSinceSubmit, setEditedSinceSubmit] = useState(false);
@@ -60,6 +65,8 @@ export function SellerSetupForm() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     const nextErrors: SetupFieldErrors = {};
     const trimmedName = name.trim();
+    const trimmedUpi = upiId.trim();
+    const trimmedHours = orderHours.trim();
 
     if (trimmedName.length === 0 || trimmedName.length > MAX_SHOP_NAME) {
       nextErrors.name = `Enter a business name of up to ${MAX_SHOP_NAME} characters.`;
@@ -69,6 +76,12 @@ export function SellerSetupForm() {
     }
     if (!isE164Phone(phone.trim().replace(/[\s().-]/g, ""))) {
       nextErrors.phone = "Use the full number including the country code.";
+    }
+    if (trimmedUpi.length > 0 && !isValidUpiId(trimmedUpi)) {
+      nextErrors.upiId = "Use a valid UPI ID like meena.tiffin@okaxis, or leave blank.";
+    }
+    if (trimmedHours.length > MAX_ORDER_HOURS) {
+      nextErrors.orderHours = `Use at most ${MAX_ORDER_HOURS} characters.`;
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -207,6 +220,74 @@ export function SellerSetupForm() {
                   Include the country code, for example +919876543210. Buyers
                   prepare an order message addressed to this number. It is never
                   shown on your public shop page.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="upiId" className="block text-sm font-medium">
+                UPI ID <span className="text-xs font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="upiId"
+                name="upiId"
+                type="text"
+                maxLength={MAX_UPI_ID}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={upiId}
+                onChange={(event) => {
+                  setUpiId(event.target.value);
+                  setEditedSinceSubmit(true);
+                  setLocalErrors((previous) => ({ ...previous, upiId: undefined }));
+                }}
+                aria-invalid={Boolean(errors.upiId)}
+                aria-describedby={errors.upiId ? "upi-error" : "upi-help"}
+                placeholder="meena.tiffin@okaxis"
+                className="mt-1.5 min-h-12 w-full rounded-control border border-line bg-cream px-3 text-base text-ink"
+              />
+              {errors.upiId ? (
+                <p id="upi-error" className="mt-1.5 text-xs font-medium text-danger">
+                  {errors.upiId}
+                </p>
+              ) : (
+                <p id="upi-help" className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                  Buyers choosing UPI see a scannable payment QR and tap-to-pay
+                  link at checkout. You can also add or change this later in Shop
+                  Settings.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label htmlFor="orderHours" className="block text-sm font-medium">
+                Order hours <span className="text-xs font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="orderHours"
+                name="orderHours"
+                type="text"
+                maxLength={MAX_ORDER_HOURS}
+                value={orderHours}
+                onChange={(event) => {
+                  setOrderHours(event.target.value);
+                  setEditedSinceSubmit(true);
+                  setLocalErrors((previous) => ({ ...previous, orderHours: undefined }));
+                }}
+                aria-invalid={Boolean(errors.orderHours)}
+                aria-describedby={errors.orderHours ? "hours-error" : "hours-help"}
+                placeholder="7:30 AM – 10:30 AM, 5:30 PM – 8:30 PM"
+                className="mt-1.5 min-h-12 w-full rounded-control border border-line bg-cream px-3 text-base text-ink"
+              />
+              {errors.orderHours ? (
+                <p id="hours-error" className="mt-1.5 text-xs font-medium text-danger">
+                  {errors.orderHours}
+                </p>
+              ) : (
+                <p id="hours-help" className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                  Shown on your shop banner so neighbours know when you take
+                  orders.
                 </p>
               )}
             </div>

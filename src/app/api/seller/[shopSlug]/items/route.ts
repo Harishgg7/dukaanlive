@@ -1,7 +1,11 @@
 import { apiErrorResponse, requireSellerWrite } from "@/lib/api";
 import { addShopItem } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
-import { isShopSlug, parseNewProductInput } from "@/lib/validation";
+import {
+  isShopSlug,
+  MAX_CATALOG_REQUEST_BYTES,
+  parseNewProductInput,
+} from "@/lib/validation";
 
 /**
  * POST /api/seller/[shopSlug]/items (NewProductInput) -> ShopMenu
@@ -21,7 +25,7 @@ export async function POST(
   const { shopSlug } = await context.params;
   if (!isShopSlug(shopSlug)) return jsonError(404, "not_found");
 
-  const body = await readJsonBody(request);
+  const body = await readJsonBody(request, MAX_CATALOG_REQUEST_BYTES);
   if (!body.ok) return body.response;
 
   const parsed = parseNewProductInput(body.value);

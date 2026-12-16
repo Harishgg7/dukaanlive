@@ -1,6 +1,8 @@
 import type {
   CartLine,
+  FulfillmentType,
   OrderReceipt,
+  OrderRequest,
   PaymentMethod,
   ShopItem,
 } from "@/lib/contracts";
@@ -11,12 +13,15 @@ export type CheckoutProps = {
   cart: CartLine[];
   onBack: () => void;
   onComplete: () => void;
+  isOpen?: boolean;
+  onSubmitOverride?: (order: OrderRequest) => Promise<OrderReceipt>;
 };
 
 export type CartDisplayLine = {
   itemId: string;
   name: string;
   description: string;
+  imageUrl?: string;
   quantity: number;
   unitPricePaise: number;
   lineTotalPaise: number;
@@ -40,6 +45,9 @@ export type CartSummary = {
 export type CheckoutFieldErrors = {
   buyerName?: string;
   flatNumber?: string;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
   paymentMethod?: string;
   cart?: string;
 };
@@ -60,4 +68,8 @@ export type CheckoutReceiptSnapshot = {
   flatNumber: string;
   paymentMethod: PaymentMethod;
   estimatedSubtotalPaise: number;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
 };

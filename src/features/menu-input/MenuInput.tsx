@@ -1,11 +1,47 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import type { MenuProposal } from "@/lib/contracts";
 import { MAX_PROPOSAL_TEXT, parseMenuProposal } from "@/lib/validation";
 
-import { useSpeechRecognition } from "./useSpeechRecognition";
+import {
+  SPEECH_LANGUAGES,
+  useSpeechRecognition,
+  type SpeechLanguageOption,
+} from "./useSpeechRecognition";
+
+export { SPEECH_LANGUAGES, type SpeechLanguageOption };
+
+const SPEECH_LANG_STORAGE_KEY = "dukaanlive:speech-lang";
+const DEFAULT_SPEECH_LANG = "en-IN";
+
+const QUICK_EXAMPLE_CHIPS: readonly {
+  lang: string;
+  badge: string;
+  text: string;
+}[] = [
+  {
+    lang: "en-IN",
+    badge: "EN",
+    text: "Lemon rice is now 65 rupees",
+  },
+  {
+    lang: "hi-IN",
+    badge: "HI",
+    text: "Aaj dosa 70 rupaye aur 12 plate",
+  },
+  {
+    lang: "en-IN",
+    badge: "EN",
+    text: "Idli sold out",
+  },
+  {
+    lang: "ta-IN",
+    badge: "TA",
+    text: "Dosa 60 roopai, lemon rice 5 left",
+  },
+];
 
 export type MenuInputProps = {
   shopSlug: string;
@@ -22,6 +58,8 @@ function errorMessage(code: string, status: number): string {
     case "menu_ai_invalid":
     case "service_unavailable":
       return "The assistant could not produce a usable draft. Edit the menu manually.";
+    case "rate_limited":
+      return "Too many AI draft requests right now. Please wait a few seconds and try again, or edit the menu manually.";
     case "unauthenticated":
       return "Your session expired. Sign in again.";
     case "cross_origin":
@@ -31,6 +69,9 @@ function errorMessage(code: string, status: number): string {
     case "stale_revision":
       return "The menu changed while you were working. Refresh the menu and try again.";
     default:
+      if (status === 429) {
+        return "Too many AI draft requests right now. Please wait a few seconds and try again, or edit the menu manually.";
+      }
       return status >= 500
         ? "The assistant is unavailable right now. Edit the menu manually."
         : "That note could not be turned into a draft. Try rephrasing, or edit manually.";
@@ -56,6 +97,7 @@ function errorCodeFrom(payload: unknown): string {
  */
 export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
   const [text, setText] = useState("");
+  const [selectedLang, setSelectedLang] = useState<string>(DEFAULT_SPEECH_LANG);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,14 +106,41 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
   const textareaId = useId();
   const helpId = useId();
   const speechHelpId = useId();
+  const langLabelId = useId();
 
-  const speech = useSpeechRecognition((transcript) => {
-    setText((previous) => {
-      const merged =
-        previous.trim().length > 0 ? `${previous.trim()} ${transcript}` : transcript;
-      return merged.slice(0, MAX_PROPOSAL_TEXT);
-    });
-  });
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SPEECH_LANG_STORAGE_KEY);
+      if (saved && SPEECH_LANGUAGES.some((item) => item.code === saved)) {
+        setSelectedLang(saved);
+      }
+    } catch {
+      // Ignore storage failures in private browsing or restricted contexts.
+    }
+  }, []);
+
+  function handleSelectLang(code: string) {
+    setSelectedLang(code);
+    try {
+      window.localStorage.setItem(SPEECH_LANG_STORAGE_KEY, code);
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  const speech = useSpeechRecognition(
+    (transcript) => {
+      setText((previous) => {
+        const merged =
+          previous.trim().length > 0 ? `${previous.trim()} ${transcript}` : transcript;
+        return merged.slice(0, MAX_PROPOSAL_TEXT);
+      });
+    },
+    { lang: selectedLang },
+  );
+
+  const activeLanguage =
+    SPEECH_LANGUAGES.find((item) => item.code === selectedLang) ?? SPEECH_LANGUAGES[0];
 
   const canSubmit = text.trim().length > 0 && !sending;
 
@@ -135,6 +204,42 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
       </p>
 
       <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+        <div>
+          <span
+            id={langLabelId}
+            className="block text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted"
+          >
+            Voice language
+          </span>
+          <div
+            role="group"
+            aria-labelledby={langLabelId}
+            className="mt-1.5 flex flex-wrap gap-1.5"
+          >
+            {SPEECH_LANGUAGES.map((langOption) => {
+              const active = langOption.code === selectedLang;
+              return (
+                <button
+                  key={langOption.code}
+                  type="button"
+                  onClick={() => handleSelectLang(langOption.code)}
+                  aria-pressed={active}
+                  disabled={speech.listening}
+                  className={`rounded-full border px-2.5 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                    active
+                      ? "border-brand bg-brand-soft font-semibold text-brand-strong"
+                      : "border-line bg-card text-ink-muted hover:border-brand/40 hover:text-ink"
+                  }`}
+                >
+                  {langOption.nativeLabel === langOption.label
+                    ? langOption.label
+                    : `${langOption.nativeLabel} · ${langOption.label}`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <label htmlFor={textareaId} className="block text-sm font-medium">
           What changed?
         </label>
@@ -149,6 +254,32 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
           placeholder="The chocolate cake is sold out today. Veg puffs are now ₹25."
           className="w-full rounded-control border border-line bg-cream px-3 py-2 text-sm text-ink placeholder:text-ink-muted/70"
         />
+
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-ink-muted">
+            Tap an example to try:
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_EXAMPLE_CHIPS.map((chip) => (
+              <button
+                key={chip.text}
+                type="button"
+                onClick={() => {
+                  setText(chip.text);
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-cream px-2.5 py-1 text-xs text-ink transition hover:border-brand/50 hover:bg-brand-soft/60"
+              >
+                <span className="rounded bg-card px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-strong">
+                  {chip.badge}
+                </span>
+                <span>{chip.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <p id={helpId} className="text-xs text-ink-muted">
           {text.length}/{MAX_PROPOSAL_TEXT} characters. AI drafts are suggestions:
           you review and publish them.
@@ -174,7 +305,7 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
               ? "Starting microphone…"
               : speech.listening
                 ? "Stop listening"
-                : "Speak instead"}
+                : `Speak (${activeLanguage?.nativeLabel ?? "Voice"})`}
           </button>
         </div>
 
@@ -182,12 +313,12 @@ export function MenuInput({ shopSlug, onProposal }: MenuInputProps) {
           {speech.support === "checking"
             ? "Checking browser voice support…"
             : speech.support === "unavailable"
-              ? "Voice input is not available in this browser. Type your note instead."
+              ? "Live browser speech recognition is unavailable here (Safari and iOS restrict Web Speech in some views). Tap your phone keyboard's microphone button to dictate, or type / tap an example above."
               : speech.phase === "starting"
                 ? "Starting microphone…"
                 : speech.phase === "listening"
-                  ? "Listening — speak now."
-                  : "Voice input uses your browser's speech recognition in your device language. Audio is handled by the browser; DukaanLive does not store it."}
+                  ? `Listening in ${activeLanguage?.label ?? selectedLang} — speak now.`
+                  : `Voice input uses your browser's speech recognition (${activeLanguage?.label ?? selectedLang}). Audio is handled by the browser; DukaanLive does not store it.`}
         </p>
 
         {speech.interim ? (

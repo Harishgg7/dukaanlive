@@ -3,13 +3,14 @@ import "server-only";
 import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-import type { MenuProposal, ShopMenu } from "@/lib/contracts";
+import type { BatchProductDraft, MenuProposal, ShopMenu } from "@/lib/contracts";
 import {
   getAdaptionConfig,
   getAdaptionTimeoutMs,
   getEvidenceLogPath,
 } from "@/lib/env";
 import {
+  parseBatchProductDraft,
   parseMenuProposal,
   parseProductDraft,
   validateProposalAgainstMenu,
@@ -23,11 +24,11 @@ import {
  * Auth:     Authorization: Bearer $ADAPTION_API_KEY
  * Model:    $ADAPTION_MODEL (default glm-5.2)
  *
- * The model only ever returns a draft patch. Nothing is written to the
- * database here: the seller reviews the proposal and publishes it explicitly.
- * Output is validated strictly (unknown item ids, stale revision, unknown
- * fields and out-of-bounds values are rejected), so a bad completion can never
- * reach the database.
+ * The model only ever returns a draft patch or product draft. Nothing is
+ * written to the database here: the seller reviews the proposal and publishes
+ * or adds items explicitly. Output is validated strictly (unknown item ids,
+ * stale revision, unknown fields and out-of-bounds values are rejected), so a
+ * bad completion can never reach the database.
  */
 
 export type MenuAiErrorCode =
@@ -49,14 +50,15 @@ export class MenuAiUnavailableError extends Error {
 const MAX_EVIDENCE_FIELD = 120;
 
 const SYSTEM_INSTRUCTIONS = `You convert a small local business seller's note (for example a tiffin kitchen, home baker or local shop) into a strict menu patch.
+The note may be in English, Indian English, Hinglish, Hindi, Tamil, Telugu, Kannada, Marathi, Bengali, Malayalam, or regional transliterated phrasing (for example: "Aaj dosa 70 rupaye", "idli khatam", "lemon rice 10 plate", "filter coffee illai / mudinchu / over", "rs 65").
 Reply with ONLY a JSON object of this exact shape:
 {"revision": <integer>, "changes": [{"itemId": <string>, "pricePaise"?: <integer>, "stock"?: <integer>, "soldOut"?: <boolean>}]}
 Rules:
 - "revision" MUST be exactly the current revision stated below.
 - "itemId" MUST be one of the existing item ids below. Never invent or rename items.
 - Include only fields the seller actually asks to change. Omit every unchanged field. Never guess.
-- pricePaise is an integer in paise (6000 means ₹60.00), between 100 and 1000000.
-- stock is an integer between 0 and 10000. soldOut is a boolean.
+- pricePaise is an integer in paise (6000 means ₹60.00, "70 rupaye" means 7000), between 100 and 1000000.
+- stock is an integer between 0 and 10000 (e.g. "10 plate" or "12 left" means stock 10 or 12). soldOut is a boolean ("khatam", "finished", "nahi hai", "illai", "sold out" means soldOut: true).
 - At most one change per item and at most 20 changes.
 - If the note does not clearly map to a change on an existing item, reply with {"revision": <current revision>, "changes": []}.`;
 
@@ -143,13 +145,20 @@ type CompletionOutcome = {
   model: string;
 };
 
+type ChatUserContent =
+  | string
+  | Array<
+      | { type: "text"; text: string }
+      | { type: "image_url"; image_url: { url: string } }
+    >;
+
 /**
  * The single Adaption transport. Server-only: the key never reaches the
  * browser. Throws MenuAiUnavailableError with a clear code on any failure.
  */
 async function requestCompletion(
   system: string,
-  userText: string,
+  userContent: ChatUserContent,
 ): Promise<CompletionOutcome> {
   const config = getAdaptionConfig();
   if (!config) throw new MenuAiUnavailableError("menu_ai_unconfigured");
@@ -169,7 +178,7 @@ async function requestCompletion(
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: system },
-          { role: "user", content: userText },
+          { role: "user", content: userContent },
         ],
       }),
       signal: AbortSignal.timeout(getAdaptionTimeoutMs()),
@@ -247,6 +256,7 @@ export async function proposeMenu(input: ProposeMenuInput): Promise<MenuProposal
 }
 
 const PRODUCT_SYSTEM_INSTRUCTIONS = `You extract exactly one new catalog product from a small local business seller's note (for example a tiffin kitchen, home baker or local shop).
+The note may be in English, Indian English, Hinglish, Hindi, Tamil, Telugu, Kannada, Marathi, Bengali, Malayalam, or regional transliterated phrasing (for example: "Aaj masala dosa 65 rupaye, 8 plate", "Filter coffee 45.50 rs, 3 left").
 Reply with ONLY a JSON object of this exact shape:
 {"name": <string|null>, "pricePaise": <integer|null>, "stock": <integer|null>}
 Rules:
@@ -275,6 +285,65 @@ export async function draftProduct(
   );
 
   const parsed = parseProductDraft(parseJsonContent(completion.content));
+  if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
+
+  return parsed.value;
+}
+
+const BATCH_CATALOG_SYSTEM_INSTRUCTIONS = `You extract a list of catalog products from a small local business seller's voice/text note and/or a photo of a menu board or handwritten price list.
+Notes and menus may be in English, Indian English, Hinglish, Hindi, Tamil, Telugu, Kannada, Marathi, Bengali, Malayalam, or regional transliterated phrasing (for example: "Idli 40 rupaye 10 plate, Masala Dosa 70 rs, Filter Coffee 30").
+Reply with ONLY a JSON object of this exact shape:
+{"items": [{"name": <string>, "description"?: <string>, "pricePaise": <integer>, "stock": <integer>, "category"?: <string>, "dietary"?: "veg" | "egg" | "non_veg"}]}
+Rules:
+- Return between 1 and 30 items inside "items".
+- "name" is 1 to 80 characters.
+- "description" is optional, up to 280 characters. Omit if not stated or implied by the menu line.
+- "pricePaise" is required, integer in paise (e.g. ₹65 or "65 rupaye" means 6500), between 100 and 1000000.
+- "stock" is required, integer between 0 and 10000. Use 0 if marked sold out / khatam; if the note or photo lists a dish and price without a quantity, use 10 as the default stock.
+- "category" is optional, up to 40 characters (e.g. "Tiffin", "Rice & Mains", "Snacks", "Beverages", "Bakery").
+- "dietary" is optional: "veg", "egg", or "non_veg" (infer clearly from dish name when obvious, e.g. chicken/mutton/fish -> "non_veg", egg/omelette -> "egg", otherwise "veg").
+- Include ONLY these keys per item. Do not include id, currency, or any other top-level key besides "items".`;
+
+export type DraftCatalogBatchInput = {
+  text?: string;
+  imageDataUrl?: string;
+};
+
+/**
+ * Calls Adaption (text and/or multimodal image_url) to extract multiple catalog
+ * products for seller review. Never writes to the database.
+ */
+export async function draftCatalogBatch(
+  input: DraftCatalogBatchInput,
+): Promise<BatchProductDraft> {
+  const trimmedText = input.text?.trim() ?? "";
+  const trimmedImage = input.imageDataUrl?.trim() ?? "";
+
+  if (!trimmedText && !trimmedImage) {
+    throw new MenuAiUnavailableError("menu_ai_invalid");
+  }
+
+  const userContent: ChatUserContent = trimmedImage
+    ? [
+        {
+          type: "text",
+          text:
+            trimmedText ||
+            "Extract all products, prices, and optional categories/dietary tags visible in this menu image.",
+        },
+        {
+          type: "image_url",
+          image_url: { url: trimmedImage },
+        },
+      ]
+    : trimmedText;
+
+  const completion = await requestCompletion(
+    BATCH_CATALOG_SYSTEM_INSTRUCTIONS,
+    userContent,
+  );
+
+  const parsed = parseBatchProductDraft(parseJsonContent(completion.content));
   if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
 
   return parsed.value;

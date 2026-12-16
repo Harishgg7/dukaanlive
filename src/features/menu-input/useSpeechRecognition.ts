@@ -7,13 +7,35 @@ import { useCallback, useEffect, useRef, useState } from "react";
  *
  * Feature-detects `SpeechRecognition` / `webkitSpeechRecognition`. This is the
  * browser's own speech engine (Chrome/Edge today); DukaanLive does not upload
- * audio to any cloud service and does not claim Tamil, Hindi or mixed-language
- * support. When the API is missing, the caller falls back to typed input.
+ * audio to any cloud service. An explicit BCP-47 `lang` (e.g. `en-IN`, `hi-IN`,
+ * `ta-IN`) can be passed via options, otherwise the device language is used.
+ * When the API is missing, the caller falls back to typed input.
  *
  * `onaudiostart` moves the phase from "starting" to "listening", so the UI can
  * tell "Starting microphone" apart from "Listening — speak now". An error ends
  * the session; nothing restarts on its own, and the seller can retry or type.
  */
+
+export type SpeechLanguageOption = {
+  code: string;
+  label: string;
+  nativeLabel: string;
+};
+
+export const SPEECH_LANGUAGES: readonly SpeechLanguageOption[] = [
+  { code: "en-IN", label: "English (India)", nativeLabel: "English" },
+  { code: "hi-IN", label: "Hindi / Hinglish", nativeLabel: "हिन्दी" },
+  { code: "ta-IN", label: "Tamil", nativeLabel: "தமிழ்" },
+  { code: "te-IN", label: "Telugu", nativeLabel: "తెలుగు" },
+  { code: "kn-IN", label: "Kannada", nativeLabel: "ಕನ್ನಡ" },
+  { code: "mr-IN", label: "Marathi", nativeLabel: "मराठी" },
+  { code: "bn-IN", label: "Bengali", nativeLabel: "বাংলা" },
+  { code: "ml-IN", label: "Malayalam", nativeLabel: "മലയാളം" },
+] as const;
+
+export type UseSpeechRecognitionOptions = {
+  lang?: string;
+};
 
 type SpeechAlternative = { transcript: string; confidence: number };
 type SpeechResult = {
@@ -89,6 +111,7 @@ export type SpeechRecognitionState = {
 
 export function useSpeechRecognition(
   onFinalTranscript: (transcript: string) => void,
+  options?: UseSpeechRecognitionOptions,
 ): SpeechRecognitionState {
   const [support, setSupport] = useState<SpeechSupport>("checking");
   const [phase, setPhase] = useState<SpeechPhase>("idle");
@@ -100,6 +123,8 @@ export function useSpeechRecognition(
   const sessionRef = useRef(0);
   const transcriptHandlerRef = useRef(onFinalTranscript);
   transcriptHandlerRef.current = onFinalTranscript;
+  const langRef = useRef(options?.lang);
+  langRef.current = options?.lang;
 
   const detach = useCallback((recognition: SpeechRecognitionInstance) => {
     recognition.onaudiostart = null;
@@ -163,9 +188,13 @@ export function useSpeechRecognition(
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
-    // Follow the device language; the UI never promises a specific language.
-    if (typeof navigator !== "undefined" && navigator.language) {
+    const explicitLang = langRef.current?.trim();
+    if (explicitLang) {
+      recognition.lang = explicitLang;
+    } else if (typeof navigator !== "undefined" && navigator.language) {
       recognition.lang = navigator.language;
+    } else {
+      recognition.lang = "en-IN";
     }
 
     const isCurrent = () => sessionRef.current === session;

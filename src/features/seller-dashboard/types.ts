@@ -1,4 +1,11 @@
-import type { MenuProposal, OrderStatus, SellerOrder, ShopMenu } from "@/lib/contracts";
+import type {
+  CatalogUpdateInput,
+  DietaryTag,
+  MenuProposal,
+  OrderStatus,
+  SellerOrder,
+  ShopMenu,
+} from "@/lib/contracts";
 
 export type DashboardTab = "menu" | "orders";
 
@@ -14,6 +21,12 @@ export type MenuItemDraft = {
   priceInput: string;
   stockInput: string;
   soldOut: boolean;
+  nameInput: string;
+  descriptionInput: string;
+  categoryInput: string;
+  dietary: DietaryTag;
+  imageUrlInput: string;
+  archived: boolean;
   /** True when the current field values came from an AI/voice proposal. */
   hasProposalPrice: boolean;
   hasProposalStock: boolean;
@@ -25,6 +38,10 @@ export type MenuDraftMap = Record<string, MenuItemDraft>;
 export type ItemFieldErrors = {
   price?: string;
   stock?: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  imageUrl?: string;
 };
 
 export type ChangedItemSummary = {
@@ -35,6 +52,9 @@ export type ChangedItemSummary = {
 
 export type DraftEvaluation = {
   proposal: MenuProposal | null;
+  catalogUpdate: CatalogUpdateInput | null;
+  hasMetadataChanges: boolean;
+  orderChanged: boolean;
   fieldErrors: Record<string, ItemFieldErrors>;
   hasErrors: boolean;
   changedItems: ChangedItemSummary[];

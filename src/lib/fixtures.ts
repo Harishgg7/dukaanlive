@@ -10,17 +10,21 @@
  */
 
 import type {
+  BatchProductDraft,
   MenuProposal,
+  MenuTemplate,
   OrderRequest,
   SellerOrder,
   SellerShop,
   ShopMenu,
+  ShopSettings,
 } from "./contracts";
 
 export const FIXTURE_SHOP_SLUG = "meenas-tiffin";
 export const FIXTURE_SHOP_NAME = "Meena's Tiffin";
 /** +1 202-555-0142 is reserved for fictional use. */
 export const FIXTURE_SHOP_PHONE = "+12025550142";
+export const FIXTURE_SHOP_UPI_ID = "meena.tiffin@okaxis";
 
 /** Mirrors supabase/seed.sql so UI work can swap fixtures for the live API. */
 export const FIXTURE_MENU: ShopMenu = {
@@ -107,6 +111,62 @@ export const FIXTURE_SELLER_SHOP: SellerShop = {
   orders: FIXTURE_ORDERS,
 };
 
+/** Optional semi-final fixtures for settings, templates, categories and batch drafts. */
+export const FIXTURE_SHOP_SETTINGS: ShopSettings = {
+  name: FIXTURE_SHOP_NAME,
+  phone: FIXTURE_SHOP_PHONE,
+  upiId: FIXTURE_SHOP_UPI_ID,
+  isOpen: true,
+  pausedReason: "",
+  orderHours: "7:30 AM – 10:30 AM, 5:30 PM – 8:30 PM",
+};
+
+export const FIXTURE_MENU_TEMPLATES: MenuTemplate[] = [
+  {
+    id: "55555555-5555-4555-8555-555555555555",
+    name: "Weekday Morning Tiffin",
+    createdAt: "2026-02-11T06:00:00.000Z",
+    itemsSnapshot: [
+      {
+        itemId: "lemon-rice",
+        name: "Lemon Rice",
+        pricePaise: 6000,
+        stock: 8,
+        soldOut: false,
+        category: "Rice & Mains",
+        dietary: "veg",
+      },
+      {
+        itemId: "dosa",
+        name: "Dosa",
+        pricePaise: 5000,
+        stock: 6,
+        soldOut: false,
+        category: "Tiffin",
+        dietary: "veg",
+      },
+    ],
+  },
+];
+
+export const FIXTURE_BATCH_PRODUCT_DRAFT: BatchProductDraft = [
+  {
+    name: "Idli Sambar",
+    description: "Steamed rice cakes with hot lentil sambar.",
+    pricePaise: 4500,
+    stock: 10,
+    category: "Tiffin",
+    dietary: "veg",
+  },
+  {
+    name: "Filter Coffee",
+    pricePaise: 3000,
+    stock: 15,
+    category: "Beverages",
+    dietary: "veg",
+  },
+];
+
 /** A safe draft for a dashboard's review/publish step. Never auto-applied. */
 export const FIXTURE_PROPOSAL: MenuProposal = {
   revision: FIXTURE_MENU.revision,
@@ -145,4 +205,14 @@ export function getFixtureSellerShop(): SellerShop {
 /** Returns a fresh copy of the AI-draft fixture. */
 export function getFixtureProposal(): MenuProposal {
   return copy(FIXTURE_PROPOSAL);
+}
+
+/** Returns a fresh copy of the shop settings fixture. */
+export function getFixtureShopSettings(): ShopSettings {
+  return copy(FIXTURE_SHOP_SETTINGS);
+}
+
+/** Returns a fresh copy of the menu templates fixture. */
+export function getFixtureMenuTemplates(): MenuTemplate[] {
+  return copy(FIXTURE_MENU_TEMPLATES);
 }

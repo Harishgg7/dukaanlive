@@ -1,6 +1,10 @@
 import type {
+  CatalogUpdateInput,
+  DietaryTag,
   MenuChange,
   MenuProposal,
+  MenuTemplate,
+  NewProductInput,
   SellerOrder,
   SellerShop,
   ShopItem,
@@ -8,10 +12,16 @@ import type {
 } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
+  MAX_CATALOG_CHANGES,
+  MAX_CATEGORY,
+  MAX_ITEM_DESCRIPTION,
+  MAX_ITEM_NAME,
   MAX_PRICE_PAISE,
   MAX_PROPOSAL_CHANGES,
   MAX_STOCK,
   MIN_PRICE_PAISE,
+  isSafeImageUrl,
+  normalizeShopSlug,
   validateProposalAgainstMenu,
   type SellerOrderPatch,
 } from "@/lib/validation";
@@ -70,11 +80,28 @@ export function parseStockInput(raw: string): number | null {
   return parsed;
 }
 
+export function dietaryLabel(dietary: DietaryTag): string {
+  switch (dietary) {
+    case "veg":
+      return "Veg";
+    case "egg":
+      return "Egg";
+    case "non_veg":
+      return "Non-veg";
+  }
+}
+
 export function createItemDraft(item: ShopItem): MenuItemDraft {
   return {
     priceInput: formatRupeesInput(item.pricePaise),
     stockInput: String(item.stock),
     soldOut: item.soldOut,
+    nameInput: item.name,
+    descriptionInput: item.description,
+    categoryInput: item.category ?? "",
+    dietary: item.dietary ?? "veg",
+    imageUrlInput: item.imageUrl ?? "",
+    archived: item.archived ?? false,
     hasProposalPrice: false,
     hasProposalStock: false,
     hasProposalSoldOut: false,
@@ -87,6 +114,106 @@ export function createInitialDrafts(menu: ShopMenu): MenuDraftMap {
     drafts[item.id] = createItemDraft(item);
   }
   return drafts;
+}
+
+export function sanitizeOrderIds(menu: ShopMenu, orderIds?: string[]): string[] {
+  const validIds = new Set(menu.items.map((item) => item.id));
+  if (!orderIds || orderIds.length === 0) {
+    return menu.items.map((item) => item.id);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of orderIds) {
+    if (validIds.has(id) && !seen.has(id)) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  for (const item of menu.items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      result.push(item.id);
+    }
+  }
+  return result;
+}
+
+export function haveOrderIdsChanged(menu: ShopMenu, orderIds: string[]): boolean {
+  if (orderIds.length !== menu.items.length) return false;
+  return menu.items.some((item, index) => orderIds[index] !== item.id);
+}
+
+/**
+ * Reconciles incoming menu updates (e.g. after order confirmation or silent
+ * refresh) while preserving any unpublished draft edits and custom item order.
+ */
+export function reconcileDrafts(
+  prevMenu: ShopMenu | null,
+  nextMenu: ShopMenu,
+  currentDrafts: MenuDraftMap,
+  currentOrderIds: string[],
+): { drafts: MenuDraftMap; orderIds: string[] } {
+  if (!prevMenu) {
+    return {
+      drafts: createInitialDrafts(nextMenu),
+      orderIds: nextMenu.items.map((item) => item.id),
+    };
+  }
+
+  const prevById = new Map(prevMenu.items.map((item) => [item.id, item]));
+  const nextDrafts: MenuDraftMap = {};
+
+  for (const nextItem of nextMenu.items) {
+    const prevItem = prevById.get(nextItem.id);
+    const prevDraft = currentDrafts[nextItem.id];
+    const freshNext = createItemDraft(nextItem);
+
+    if (!prevItem || !prevDraft) {
+      nextDrafts[nextItem.id] = freshNext;
+      continue;
+    }
+
+    const freshPrev = createItemDraft(prevItem);
+    const priceDirty = prevDraft.priceInput !== freshPrev.priceInput;
+    const stockDirty = prevDraft.stockInput !== freshPrev.stockInput;
+    const soldOutDirty = prevDraft.soldOut !== freshPrev.soldOut;
+
+    nextDrafts[nextItem.id] = {
+      priceInput: priceDirty ? prevDraft.priceInput : freshNext.priceInput,
+      stockInput: stockDirty ? prevDraft.stockInput : freshNext.stockInput,
+      soldOut: soldOutDirty ? prevDraft.soldOut : freshNext.soldOut,
+      nameInput:
+        prevDraft.nameInput !== freshPrev.nameInput
+          ? prevDraft.nameInput
+          : freshNext.nameInput,
+      descriptionInput:
+        prevDraft.descriptionInput !== freshPrev.descriptionInput
+          ? prevDraft.descriptionInput
+          : freshNext.descriptionInput,
+      categoryInput:
+        prevDraft.categoryInput !== freshPrev.categoryInput
+          ? prevDraft.categoryInput
+          : freshNext.categoryInput,
+      dietary:
+        prevDraft.dietary !== freshPrev.dietary ? prevDraft.dietary : freshNext.dietary,
+      imageUrlInput:
+        prevDraft.imageUrlInput !== freshPrev.imageUrlInput
+          ? prevDraft.imageUrlInput
+          : freshNext.imageUrlInput,
+      archived:
+        prevDraft.archived !== freshPrev.archived ? prevDraft.archived : freshNext.archived,
+      hasProposalPrice: priceDirty ? prevDraft.hasProposalPrice : false,
+      hasProposalStock: stockDirty ? prevDraft.hasProposalStock : false,
+      hasProposalSoldOut: soldOutDirty ? prevDraft.hasProposalSoldOut : false,
+    };
+  }
+
+  const orderWasDirty = haveOrderIdsChanged(prevMenu, sanitizeOrderIds(prevMenu, currentOrderIds));
+  const nextOrderIds = orderWasDirty
+    ? sanitizeOrderIds(nextMenu, currentOrderIds)
+    : nextMenu.items.map((item) => item.id);
+
+  return { drafts: nextDrafts, orderIds: nextOrderIds };
 }
 
 export type ApplyProposalResult =
@@ -140,12 +267,24 @@ export function applyProposalToDrafts(
   };
 }
 
-/** Evaluates all item drafts against the published menu to build a strict MenuProposal. */
-export function evaluateDrafts(menu: ShopMenu, drafts: MenuDraftMap): DraftEvaluation {
+/** Evaluates all item drafts against the published menu to build a MenuProposal or CatalogUpdateInput. */
+export function evaluateDrafts(
+  menu: ShopMenu,
+  drafts: MenuDraftMap,
+  draftOrderIds?: string[],
+): DraftEvaluation {
   const fieldErrors: Record<string, ItemFieldErrors> = {};
-  const changes: MenuChange[] = [];
+  const proposalChanges: MenuChange[] = [];
+  const catalogChanges: MenuChange[] = [];
   const changedItems: ChangedItemSummary[] = [];
   let hasErrors = false;
+  let hasMetadataChanges = false;
+
+  const sanitizedOrder = sanitizeOrderIds(menu, draftOrderIds);
+  const orderChanged = haveOrderIdsChanged(menu, sanitizedOrder);
+  if (orderChanged) {
+    hasMetadataChanges = true;
+  }
 
   for (const item of menu.items) {
     const draft = drafts[item.id] ?? createItemDraft(item);
@@ -163,43 +302,166 @@ export function evaluateDrafts(menu: ShopMenu, drafts: MenuDraftMap): DraftEvalu
       hasErrors = true;
     }
 
-    if (errors.price || errors.stock) {
+    const trimmedName = draft.nameInput.trim();
+    if (trimmedName.length === 0 || trimmedName.length > MAX_ITEM_NAME) {
+      errors.name = `Enter a dish name of 1–${MAX_ITEM_NAME} characters.`;
+      hasErrors = true;
+    }
+
+    const trimmedDescription = draft.descriptionInput.trim();
+    if (trimmedDescription.length > MAX_ITEM_DESCRIPTION) {
+      errors.description = `Keep description under ${MAX_ITEM_DESCRIPTION} characters.`;
+      hasErrors = true;
+    }
+
+    const trimmedCategory = draft.categoryInput.trim();
+    if (trimmedCategory.length > MAX_CATEGORY) {
+      errors.category = `Keep category under ${MAX_CATEGORY} characters.`;
+      hasErrors = true;
+    }
+
+    const trimmedImageUrl = draft.imageUrlInput.trim();
+    if (!isSafeImageUrl(trimmedImageUrl)) {
+      errors.imageUrl = "Use an https:// image URL or upload a photo under 250 KB.";
+      hasErrors = true;
+    }
+
+    if (
+      errors.price ||
+      errors.stock ||
+      errors.name ||
+      errors.description ||
+      errors.category ||
+      errors.imageUrl
+    ) {
       fieldErrors[item.id] = errors;
     }
 
-    const change: MenuChange = { itemId: item.id };
+    const proposalChange: MenuChange = { itemId: item.id };
+    const catalogChange: MenuChange = { itemId: item.id };
     const details: string[] = [];
+    let itemProposalCount = 0;
+    let itemCatalogCount = 0;
+
+    if (trimmedName.length > 0 && trimmedName.length <= MAX_ITEM_NAME && trimmedName !== item.name) {
+      catalogChange.name = trimmedName;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(`Name → “${trimmedName}”`);
+    }
+
+    if (
+      trimmedDescription.length <= MAX_ITEM_DESCRIPTION &&
+      trimmedDescription !== item.description
+    ) {
+      catalogChange.description = trimmedDescription;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push("Description updated");
+    }
+
+    const baseCategory = item.category ?? "";
+    if (trimmedCategory.length <= MAX_CATEGORY && trimmedCategory !== baseCategory) {
+      catalogChange.category = trimmedCategory;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(trimmedCategory ? `Category → ${trimmedCategory}` : "Category cleared");
+    }
+
+    const baseDietary: DietaryTag = item.dietary ?? "veg";
+    if (draft.dietary !== baseDietary) {
+      catalogChange.dietary = draft.dietary;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(`Dietary → ${dietaryLabel(draft.dietary)}`);
+    }
+
+    const baseImageUrl = item.imageUrl ?? "";
+    if (isSafeImageUrl(trimmedImageUrl) && trimmedImageUrl !== baseImageUrl) {
+      catalogChange.imageUrl = trimmedImageUrl;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(trimmedImageUrl ? "Photo updated" : "Photo removed");
+    }
+
+    const baseArchived = item.archived ?? false;
+    if (draft.archived !== baseArchived) {
+      catalogChange.archived = draft.archived;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(draft.archived ? "Archived" : "Restored");
+    }
 
     if (parsedPrice !== null && parsedPrice !== item.pricePaise) {
-      change.pricePaise = parsedPrice;
+      proposalChange.pricePaise = parsedPrice;
+      catalogChange.pricePaise = parsedPrice;
+      itemProposalCount += 1;
+      itemCatalogCount += 1;
       details.push(`Price ${formatPaise(item.pricePaise)} → ${formatPaise(parsedPrice)}`);
     }
 
     if (parsedStock !== null && parsedStock !== item.stock) {
-      change.stock = parsedStock;
+      proposalChange.stock = parsedStock;
+      catalogChange.stock = parsedStock;
+      itemProposalCount += 1;
+      itemCatalogCount += 1;
       details.push(`Stock ${item.stock} → ${parsedStock}`);
     }
 
     if (draft.soldOut !== item.soldOut) {
-      change.soldOut = draft.soldOut;
+      proposalChange.soldOut = draft.soldOut;
+      catalogChange.soldOut = draft.soldOut;
+      itemProposalCount += 1;
+      itemCatalogCount += 1;
       details.push(draft.soldOut ? "Available → Sold out" : "Sold out → Available");
     }
 
+    if (itemProposalCount > 0) {
+      proposalChanges.push(proposalChange);
+    }
+    if (itemCatalogCount > 0) {
+      catalogChanges.push(catalogChange);
+    }
     if (details.length > 0) {
-      changes.push(change);
       changedItems.push({
         itemId: item.id,
-        itemName: item.name,
+        itemName: trimmedName || item.name,
         details,
       });
     }
   }
 
-  const tooManyChanges = changes.length > MAX_PROPOSAL_CHANGES;
-  const canPublish = !hasErrors && !tooManyChanges && changes.length > 0;
+  if (orderChanged) {
+    changedItems.push({
+      itemId: "__reorder__",
+      itemName: "Catalog order",
+      details: ["Menu item order updated"],
+    });
+  }
+
+  const maxChanges = hasMetadataChanges ? MAX_CATALOG_CHANGES : MAX_PROPOSAL_CHANGES;
+  const activeCount = hasMetadataChanges ? catalogChanges.length : proposalChanges.length;
+  const tooManyChanges = activeCount > maxChanges;
+
+  const canPublishProposal =
+    !hasErrors && !hasMetadataChanges && !tooManyChanges && proposalChanges.length > 0;
+  const canPublishCatalog =
+    !hasErrors &&
+    hasMetadataChanges &&
+    !tooManyChanges &&
+    (catalogChanges.length > 0 || orderChanged);
 
   return {
-    proposal: canPublish ? { revision: menu.revision, changes } : null,
+    proposal: canPublishProposal ? { revision: menu.revision, changes: proposalChanges } : null,
+    catalogUpdate: canPublishCatalog
+      ? {
+          revision: menu.revision,
+          changes: catalogChanges,
+          ...(orderChanged ? { reorderIds: sanitizedOrder } : {}),
+        }
+      : null,
+    hasMetadataChanges,
+    orderChanged,
     fieldErrors,
     hasErrors,
     changedItems,
@@ -242,6 +504,152 @@ export function applyProposalToMenuFixture(
       revision: menu.revision + 1,
       items,
     },
+  };
+}
+
+/**
+ * Fixture-mode simulation of PATCH /api/seller/[shopSlug]/catalog.
+ */
+export function applyCatalogUpdateToMenuFixture(
+  menu: ShopMenu,
+  update: CatalogUpdateInput,
+): { ok: true; menu: ShopMenu } | { ok: false; error: "stale_revision" | "unknown_item" } {
+  if (update.revision !== menu.revision) {
+    return { ok: false, error: "stale_revision" };
+  }
+
+  const knownIds = new Set(menu.items.map((item) => item.id));
+  for (const change of update.changes) {
+    if (!knownIds.has(change.itemId)) return { ok: false, error: "unknown_item" };
+  }
+  if (update.reorderIds) {
+    for (const id of update.reorderIds) {
+      if (!knownIds.has(id)) return { ok: false, error: "unknown_item" };
+    }
+  }
+
+  const changeById = new Map(update.changes.map((c) => [c.itemId, c]));
+  let items = menu.items.map((item) => {
+    const change = changeById.get(item.id);
+    if (!change) return item;
+    return {
+      ...item,
+      name: change.name ?? item.name,
+      description: change.description ?? item.description,
+      pricePaise: change.pricePaise ?? item.pricePaise,
+      stock: change.stock ?? item.stock,
+      soldOut: change.soldOut ?? item.soldOut,
+      category: change.category !== undefined ? change.category : item.category,
+      dietary: change.dietary ?? item.dietary,
+      imageUrl: change.imageUrl !== undefined ? change.imageUrl : item.imageUrl,
+      archived: change.archived !== undefined ? change.archived : item.archived,
+      position: change.position !== undefined ? change.position : item.position,
+    };
+  });
+
+  if (update.reorderIds && update.reorderIds.length > 0) {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const reordered: ShopItem[] = [];
+    const seen = new Set<string>();
+    for (const id of update.reorderIds) {
+      const item = byId.get(id);
+      if (item && !seen.has(id)) {
+        seen.add(id);
+        reordered.push(item);
+      }
+    }
+    for (const item of items) {
+      if (!seen.has(item.id)) {
+        reordered.push(item);
+      }
+    }
+    items = reordered.map((item, index) => ({ ...item, position: index }));
+  }
+
+  const categories = Array.from(
+    new Set(
+      items
+        .filter((item) => !item.archived && item.category && item.category.trim().length > 0)
+        .map((item) => item.category!.trim()),
+    ),
+  );
+
+  return {
+    ok: true,
+    menu: {
+      ...menu,
+      revision: menu.revision + 1,
+      categories,
+      items,
+    },
+  };
+}
+
+/** Fixture-mode simulation of adding a product (returns new ShopMenu). */
+export function addProductToMenuFixture(
+  menu: ShopMenu,
+  input: NewProductInput,
+): ShopMenu {
+  const baseSlug = normalizeShopSlug(input.name) || "item";
+  const existingIds = new Set(menu.items.map((item) => item.id));
+  let itemId = baseSlug;
+  let counter = 2;
+  while (existingIds.has(itemId)) {
+    itemId = `${baseSlug.slice(0, 35)}-${counter}`;
+    counter += 1;
+  }
+
+  const nextItem: ShopItem = {
+    id: itemId,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    pricePaise: input.pricePaise,
+    stock: input.stock,
+    soldOut: input.stock === 0,
+    category: input.category?.trim() ?? "",
+    dietary: input.dietary ?? "veg",
+    imageUrl: input.imageUrl?.trim() ?? "",
+    archived: false,
+    position: menu.items.length,
+  };
+
+  const items = [...menu.items, nextItem];
+  const categories = Array.from(
+    new Set(
+      items
+        .filter((item) => !item.archived && item.category && item.category.trim().length > 0)
+        .map((item) => item.category!.trim()),
+    ),
+  );
+
+  return {
+    ...menu,
+    revision: menu.revision + 1,
+    categories,
+    items,
+  };
+}
+
+/** Fixture-mode simulation of applying a MenuTemplate. */
+export function applyTemplateToMenuFixture(
+  menu: ShopMenu,
+  template: MenuTemplate,
+): ShopMenu {
+  const byId = new Map(template.itemsSnapshot.map((entry) => [entry.itemId, entry]));
+  const items = menu.items.map((item) => {
+    const snap = byId.get(item.id);
+    if (!snap) return item;
+    return {
+      ...item,
+      pricePaise: snap.pricePaise,
+      stock: snap.stock,
+      soldOut: snap.soldOut,
+    };
+  });
+  return {
+    ...menu,
+    revision: menu.revision + 1,
+    items,
   };
 }
 
@@ -328,6 +736,7 @@ export function applyOrderPatchToFixture(
   return {
     ok: true,
     shop: {
+      ...shop,
       menu: {
         ...shop.menu,
         revision: shop.menu.revision + 1,

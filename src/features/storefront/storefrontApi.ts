@@ -1,4 +1,5 @@
 import type { ShopItem, ShopMenu } from "@/lib/contracts";
+import { isDietaryTag, isSafeImageUrl } from "@/lib/validation";
 
 /**
  * Live public menu access. There is deliberately no fixture fallback: if the
@@ -36,7 +37,7 @@ function parseItem(value: unknown): ShopItem | null {
   }
   if (typeof value.soldOut !== "boolean") return null;
 
-  return {
+  const item: ShopItem = {
     id: value.id,
     name: value.name,
     description: value.description,
@@ -44,6 +45,27 @@ function parseItem(value: unknown): ShopItem | null {
     stock: value.stock,
     soldOut: value.soldOut,
   };
+
+  if (typeof value.category === "string") {
+    item.category = value.category;
+  }
+  if (isDietaryTag(value.dietary)) {
+    item.dietary = value.dietary;
+  }
+  if (typeof value.imageUrl === "string") {
+    const trimmedUrl = value.imageUrl.trim();
+    if (isSafeImageUrl(trimmedUrl)) {
+      item.imageUrl = trimmedUrl;
+    }
+  }
+  if (typeof value.archived === "boolean") {
+    item.archived = value.archived;
+  }
+  if (typeof value.position === "number" && Number.isInteger(value.position)) {
+    item.position = value.position;
+  }
+
+  return item;
 }
 
 /** Strict read of the public `ShopMenu` wire shape. */
@@ -65,12 +87,29 @@ export function parseShopMenu(value: unknown): ShopMenu | null {
     items.push(item);
   }
 
-  return {
+  const menu: ShopMenu = {
     slug: value.slug,
     name: value.name,
     revision: value.revision,
     items,
   };
+
+  if (typeof value.isOpen === "boolean") {
+    menu.isOpen = value.isOpen;
+  }
+  if (typeof value.pausedReason === "string") {
+    menu.pausedReason = value.pausedReason;
+  }
+  if (typeof value.orderHours === "string") {
+    menu.orderHours = value.orderHours;
+  }
+  if (Array.isArray(value.categories)) {
+    menu.categories = value.categories.filter(
+      (entry): entry is string => typeof entry === "string",
+    );
+  }
+
+  return menu;
 }
 
 export async function fetchShopMenu(

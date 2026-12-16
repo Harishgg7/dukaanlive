@@ -9,6 +9,10 @@
  * shared components. Treat them as frozen: see docs/team-contracts.md.
  */
 
+export type DietaryTag = "veg" | "egg" | "non_veg";
+
+export type FulfillmentType = "delivery" | "pickup";
+
 /** A single sellable item on a shop menu. Prices are integer paise. */
 export type ShopItem = {
   id: string;
@@ -17,6 +21,11 @@ export type ShopItem = {
   pricePaise: number;
   stock: number;
   soldOut: boolean;
+  category?: string;
+  dietary?: DietaryTag;
+  imageUrl?: string;
+  archived?: boolean;
+  position?: number;
 };
 
 /** One line of a buyer's cart. `itemId` refers to a `ShopItem` in the same shop. */
@@ -31,6 +40,21 @@ export type ShopMenu = {
   name: string;
   revision: number;
   items: ShopItem[];
+  isOpen?: boolean;
+  pausedReason?: string;
+  orderHours?: string;
+  categories?: string[];
+};
+
+/** A new catalog product, as typed on the seller dashboard or proposed in batch. */
+export type NewProductInput = {
+  name: string;
+  description: string;
+  pricePaise: number;
+  stock: number;
+  category?: string;
+  dietary?: DietaryTag;
+  imageUrl?: string;
 };
 
 /** A proposed edit to one existing menu item. Unchanged fields are simply absent. */
@@ -39,13 +63,42 @@ export type MenuChange = {
   pricePaise?: number;
   stock?: number;
   soldOut?: boolean;
+  name?: string;
+  description?: string;
+  category?: string;
+  dietary?: DietaryTag;
+  imageUrl?: string;
+  archived?: boolean;
+  position?: number;
 };
 
 /** An AI (or hand-written) menu draft. Never applied until explicitly published. */
 export type MenuProposal = {
   revision: number;
   changes: MenuChange[];
+  newItems?: NewProductInput[];
+  reorderIds?: string[];
 };
+
+/** Atomic catalog update payload (rename, description, metadata, reorder, archive). */
+export type CatalogUpdateInput = {
+  revision: number;
+  changes: MenuChange[];
+  reorderIds?: string[];
+};
+
+/** One drafted product extracted from voice or a menu photo. */
+export type BatchProductDraftItem = {
+  name: string;
+  description?: string;
+  pricePaise: number;
+  stock: number;
+  category?: string;
+  dietary?: DietaryTag;
+};
+
+/** Array of product drafts extracted from voice or a menu photo. */
+export type BatchProductDraft = BatchProductDraftItem[];
 
 export type PaymentMethod = "upi" | "cod";
 
@@ -69,6 +122,10 @@ export type OrderRequest = {
   buyerName: string;
   flatNumber: string;
   paymentMethod: PaymentMethod;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
 };
 
 /** Private response body for a successful checkout. */
@@ -78,6 +135,11 @@ export type OrderReceipt = {
   lines: OrderLine[];
   /** WhatsApp click-to-chat URL (never sent automatically). */
   whatsappUrl: string;
+  upiUri?: string;
+  upiId?: string;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
 };
 
 /** One order as seen by the owning seller. */
@@ -91,10 +153,55 @@ export type SellerOrder = {
   buyerName: string;
   flatNumber: string;
   createdAt: string;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
+};
+
+/** Seller-only shop settings (includes private phone & UPI VPA). */
+export type ShopSettings = {
+  name: string;
+  phone: string;
+  upiId: string | null;
+  isOpen: boolean;
+  pausedReason: string;
+  orderHours: string;
+};
+
+/** Partial update payload for seller shop settings. */
+export type ShopSettingsUpdate = {
+  name?: string;
+  phone?: string;
+  upiId?: string | null;
+  isOpen?: boolean;
+  pausedReason?: string;
+  orderHours?: string;
+};
+
+/** One item entry stored inside a saved daily menu template. */
+export type MenuTemplateItem = {
+  itemId: string;
+  name: string;
+  pricePaise: number;
+  stock: number;
+  soldOut: boolean;
+  category?: string;
+  dietary?: DietaryTag;
+};
+
+/** A saved daily menu template belonging to a shop. */
+export type MenuTemplate = {
+  id: string;
+  name: string;
+  itemsSnapshot: MenuTemplateItem[];
+  createdAt: string;
 };
 
 /** Response body for GET /api/seller: the first shop owned by the signed-in user. */
 export type SellerShop = {
   menu: ShopMenu;
   orders: SellerOrder[];
+  settings?: ShopSettings;
+  templates?: MenuTemplate[];
 };

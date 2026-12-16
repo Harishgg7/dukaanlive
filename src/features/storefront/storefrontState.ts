@@ -1,4 +1,4 @@
-import type { CartLine, ShopItem } from "@/lib/contracts";
+import type { CartLine, DietaryTag, ShopItem, ShopMenu } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
   MAX_LINE_QUANTITY,
@@ -25,6 +25,7 @@ export type StorefrontAction =
       items: ShopItem[];
       previousItems: ShopItem[] | null;
     }
+  | { type: "repeatOrder"; lines: CartLine[]; items: ShopItem[] }
   | { type: "dismissNotice" }
   | { type: "clear" };
 
@@ -80,6 +81,63 @@ function readableName(value: string): string {
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
+export type MatchedOrderLines = {
+  cart: CartLine[];
+  matchedLabels: string[];
+  skippedNames: string[];
+  adjustedNames: string[];
+};
+
+/**
+ * Matches saved cart lines against live menu items, clamping to live stock
+ * and shared cart limits so "Repeat last order" always produces a valid cart.
+ */
+export function matchLinesToMenu(
+  lines: CartLine[],
+  items: ShopItem[],
+): MatchedOrderLines {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const cart: CartLine[] = [];
+  const matchedLabels: string[] = [];
+  const skippedNames: string[] = [];
+  const adjustedNames: string[] = [];
+  let total = 0;
+
+  for (const line of lines) {
+    const item = byId.get(line.itemId);
+    if (!item) {
+      skippedNames.push(readableName(line.itemId));
+      continue;
+    }
+
+    const limit = itemLimit(item);
+    if (limit === 0 || cart.length >= MAX_ORDER_LINES) {
+      skippedNames.push(item.name);
+      continue;
+    }
+
+    const quantity = Math.min(
+      Math.max(1, Math.floor(line.quantity)),
+      limit,
+      MAX_ORDER_QUANTITY - total,
+    );
+    if (quantity <= 0) {
+      skippedNames.push(item.name);
+      continue;
+    }
+
+    if (quantity < line.quantity) {
+      adjustedNames.push(item.name);
+    }
+
+    cart.push({ itemId: item.id, quantity });
+    matchedLabels.push(`${quantity} × ${item.name}`);
+    total += quantity;
+  }
+
+  return { cart, matchedLabels, skippedNames, adjustedNames };
 }
 
 /**
@@ -216,6 +274,25 @@ export function storefrontReducer(
     case "menuLoaded":
       return reconcileCart(state, action.items, action.previousItems);
 
+    case "repeatOrder": {
+      const matched = matchLinesToMenu(action.lines, action.items);
+      if (matched.cart.length === 0) {
+        return {
+          ...state,
+          notice: "Items from your last order are currently sold out.",
+        };
+      }
+      const notice =
+        matched.skippedNames.length > 0 || matched.adjustedNames.length > 0
+          ? "Added available items from your last order (some items were unavailable or trimmed to live stock)."
+          : "Added your last order to the basket.";
+      return {
+        cart: matched.cart,
+        notice,
+        priceChangedIds: [],
+      };
+    }
+
     case "dismissNotice":
       return { ...state, notice: null };
 
@@ -225,4 +302,72 @@ export function storefrontReducer(
     default:
       return state;
   }
+}
+
+export type DietaryFilter = "all" | DietaryTag;
+
+/**
+ * Derives unique ordered category labels from `menu.categories` and item
+ * `category` fields, ignoring blank values.
+ */
+export function deriveMenuCategories(menu: Pick<ShopMenu, "items" | "categories">): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of menu.categories ?? []) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  }
+
+  for (const item of menu.items) {
+    const trimmed = item.category?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  }
+
+  return result;
+}
+
+/** Filters menu items by search text, selected category, and dietary tag. */
+export function filterMenuItems(
+  items: ShopItem[],
+  filters: {
+    query: string;
+    category: string;
+    dietary: DietaryFilter;
+  },
+): ShopItem[] {
+  const normalizedQuery = filters.query.trim().toLowerCase();
+  const normalizedCategory = filters.category.trim().toLowerCase();
+  const hasCategoryFilter =
+    normalizedCategory.length > 0 && normalizedCategory !== "all";
+
+  return items.filter((item) => {
+    if (hasCategoryFilter) {
+      const itemCategory = item.category?.trim().toLowerCase() ?? "";
+      if (itemCategory !== normalizedCategory) return false;
+    }
+
+    if (filters.dietary !== "all") {
+      if (item.dietary !== filters.dietary) return false;
+    }
+
+    if (normalizedQuery.length > 0) {
+      const haystack = [item.name, item.description, item.category ?? ""]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(normalizedQuery)) return false;
+    }
+
+    return true;
+  });
 }

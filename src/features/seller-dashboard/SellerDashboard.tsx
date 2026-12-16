@@ -1,33 +1,47 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { signOutAction } from "@/app/seller/sign-in/actions";
 import type {
   MenuProposal,
+  MenuTemplate,
   PaymentStatus,
   SellerOrder,
   SellerShop,
   ShopMenu,
+  ShopSettings,
+  ShopSettingsUpdate,
 } from "@/lib/contracts";
-import { getFixtureSellerShop } from "@/lib/fixtures";
+import {
+  getFixtureMenuTemplates,
+  getFixtureSellerShop,
+  getFixtureShopSettings,
+} from "@/lib/fixtures";
 
 import {
   fetchSellerShop,
   patchSellerOrder,
+  patchShopSettings,
   publishMenuProposal,
+  sellerResultMessage,
+  updateShopCatalog,
 } from "./api";
 import {
+  applyCatalogUpdateToMenuFixture,
   applyOrderPatchToFixture,
   applyProposalToDrafts,
   applyProposalToMenuFixture,
   createInitialDrafts,
   createItemDraft,
   evaluateDrafts,
+  reconcileDrafts,
 } from "./menuDraft";
 import { MenuReviewPanel } from "./MenuReviewPanel";
 import { OrdersPanel } from "./OrdersPanel";
+import { ShopSettingsPanel } from "./ShopSettingsPanel";
+import { playNewOrderChime } from "./soundAlert";
 import { StorefrontShareCard } from "./StorefrontShareCard";
 import type {
   ConflictAlert,
@@ -37,10 +51,30 @@ import type {
   MenuItemDraft,
 } from "./types";
 
+const SOUND_ALERT_STORAGE_KEY = "dukaanlive:seller-sound-alert";
+
+function buildFixtureSellerShop(): SellerShop {
+  const base = getFixtureSellerShop();
+  const settings = base.settings ?? getFixtureShopSettings();
+  const templates = base.templates ?? getFixtureMenuTemplates();
+  return {
+    menu: {
+      ...base.menu,
+      isOpen: base.menu.isOpen ?? settings.isOpen,
+      pausedReason: base.menu.pausedReason ?? settings.pausedReason,
+      orderHours: base.menu.orderHours ?? settings.orderHours,
+    },
+    orders: base.orders,
+    settings,
+    templates,
+  };
+}
+
 export function SellerDashboard() {
   const [mode, setMode] = useState<DashboardMode>("loading");
   const [shop, setShop] = useState<SellerShop | null>(null);
   const [drafts, setDrafts] = useState<MenuDraftMap>({});
+  const [orderIds, setOrderIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<DashboardTab>("menu");
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -52,12 +86,35 @@ export function SellerDashboard() {
   const [publishError, setPublishError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConflictAlert | null>(null);
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(false);
+
   const [busyOrderIds, setBusyOrderIds] = useState<
     Record<string, "confirm" | "reject" | "payment" | undefined>
   >({});
   const [orderErrors, setOrderErrors] = useState<
     Record<string, string | undefined>
   >({});
+
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const orderIdsRef = useRef(orderIds);
+  orderIdsRef.current = orderIds;
+  const prevPendingCountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SOUND_ALERT_STORAGE_KEY);
+      if (saved === "on") {
+        setSoundAlertsEnabled(true);
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  }, []);
 
   const loadShop = useCallback(
     async (options?: { isRefresh?: boolean; silent?: boolean }) => {
@@ -79,10 +136,19 @@ export function SellerDashboard() {
       if (result.kind === "ok") {
         setMode("live");
         setShop((previous) => {
-          const prevRevision = previous?.menu.revision;
           const nextMenu = result.data.menu;
-          if (!previous || prevRevision !== nextMenu.revision || isRefresh) {
+          if (!previous || (isRefresh && !silent)) {
             setDrafts(createInitialDrafts(nextMenu));
+            setOrderIds(nextMenu.items.map((item) => item.id));
+          } else {
+            const reconciled = reconcileDrafts(
+              previous.menu,
+              nextMenu,
+              draftsRef.current,
+              orderIdsRef.current,
+            );
+            setDrafts(reconciled.drafts);
+            setOrderIds(reconciled.orderIds);
           }
           return result.data;
         });
@@ -96,10 +162,11 @@ export function SellerDashboard() {
       } else if (result.kind === "no_shop") {
         setMode("no_shop");
       } else if (result.kind === "fixture_fallback") {
-        const fixture = getFixtureSellerShop();
+        const fixture = buildFixtureSellerShop();
         setMode("fixture");
         setShop(fixture);
         setDrafts(createInitialDrafts(fixture.menu));
+        setOrderIds(fixture.menu.items.map((item) => item.id));
         if (isRefresh && !silent) {
           setConflict(null);
           setOrderErrors({});
@@ -129,30 +196,90 @@ export function SellerDashboard() {
     if (!shop) {
       return {
         proposal: null,
+        catalogUpdate: null,
+        hasMetadataChanges: false,
+        orderChanged: false,
         fieldErrors: {},
         hasErrors: false,
         changedItems: [],
         tooManyChanges: false,
       };
     }
-    return evaluateDrafts(shop.menu, drafts);
-  }, [shop, drafts]);
+    return evaluateDrafts(shop.menu, drafts, orderIds);
+  }, [shop, drafts, orderIds]);
 
   const pendingOrderCount = useMemo(() => {
     if (!shop) return 0;
     return shop.orders.filter((order) => order.status === "pending").length;
   }, [shop]);
 
+  useEffect(() => {
+    if (!shop) return;
+    if (prevPendingCountRef.current === null) {
+      prevPendingCountRef.current = pendingOrderCount;
+      return;
+    }
+    if (pendingOrderCount > prevPendingCountRef.current && soundAlertsEnabled) {
+      playNewOrderChime();
+    }
+    prevPendingCountRef.current = pendingOrderCount;
+  }, [shop, pendingOrderCount, soundAlertsEnabled]);
+
   const activeDishCount = useMemo(() => {
     if (!shop) return 0;
-    return shop.menu.items.filter((item) => !item.soldOut && item.stock > 0).length;
+    return shop.menu.items.filter(
+      (item) => !item.archived && !item.soldOut && item.stock > 0,
+    ).length;
   }, [shop]);
 
+  const activeTotalDishCount = useMemo(() => {
+    if (!shop) return 0;
+    return shop.menu.items.filter((item) => !item.archived).length;
+  }, [shop]);
+
+  const effectiveSettings: ShopSettings = useMemo(() => {
+    if (!shop) {
+      return {
+        name: "",
+        phone: "",
+        upiId: null,
+        isOpen: true,
+        pausedReason: "",
+        orderHours: "",
+      };
+    }
+    if (shop.settings) return shop.settings;
+    return {
+      name: shop.menu.name,
+      phone: "+919876543210",
+      upiId: null,
+      isOpen: shop.menu.isOpen ?? true,
+      pausedReason: shop.menu.pausedReason ?? "",
+      orderHours: shop.menu.orderHours ?? "",
+    };
+  }, [shop]);
+
+  const isShopOpen = shop?.settings?.isOpen ?? shop?.menu.isOpen ?? true;
+
+  function handleToggleSoundAlerts() {
+    const next = !soundAlertsEnabled;
+    setSoundAlertsEnabled(next);
+    try {
+      window.localStorage.setItem(SOUND_ALERT_STORAGE_KEY, next ? "on" : "off");
+    } catch {
+      // Ignore storage errors.
+    }
+    if (next) {
+      playNewOrderChime();
+    }
+  }
+
   function handleEnterFixturePreview() {
-    const fixture = getFixtureSellerShop();
+    const fixture = buildFixtureSellerShop();
     setMode("fixture");
     setShop(fixture);
     setDrafts(createInitialDrafts(fixture.menu));
+    setOrderIds(fixture.menu.items.map((item) => item.id));
     setLoadError(null);
     setConflict(null);
   }
@@ -203,6 +330,12 @@ export function SellerDashboard() {
     });
   }
 
+  function handleReorderItems(nextOrderIds: string[]) {
+    setPublishSuccess(null);
+    setPublishError(null);
+    setOrderIds(nextOrderIds);
+  }
+
   function handleResetItemDraft(itemId: string) {
     if (!shop) return;
     const item = shop.menu.items.find((entry) => entry.id === itemId);
@@ -217,6 +350,7 @@ export function SellerDashboard() {
   function handleDiscardAllDrafts() {
     if (!shop) return;
     setDrafts(createInitialDrafts(shop.menu));
+    setOrderIds(shop.menu.items.map((item) => item.id));
     setProposalNotice(null);
     setPublishError(null);
     setPublishSuccess(null);
@@ -224,21 +358,106 @@ export function SellerDashboard() {
   }
 
   /**
-   * A new product bumps the menu revision on the server, so replace the menu
-   * and rebuild every draft from it. Adding is only offered while there are no
-   * unpublished draft changes, so nothing the seller typed is discarded.
+   * A new product or applied template bumps the menu revision, so replace the
+   * menu and rebuild every draft from it.
    */
   function handleProductAdded(menu: ShopMenu) {
     setShop((previous) => (previous ? { ...previous, menu } : previous));
     setDrafts(createInitialDrafts(menu));
+    setOrderIds(menu.items.map((item) => item.id));
     setProposalNotice(null);
     setPublishError(null);
     setPublishSuccess(null);
     setConflict(null);
   }
 
+  function handleTemplatesChange(templates: MenuTemplate[]) {
+    setShop((previous) => (previous ? { ...previous, templates } : previous));
+  }
+
+  async function handleSaveSettings(patch: ShopSettingsUpdate): Promise<boolean> {
+    if (!shop) return false;
+
+    setSavingSettings(true);
+    setSettingsError(null);
+
+    if (mode === "fixture") {
+      const nextSettings: ShopSettings = {
+        ...effectiveSettings,
+        ...patch,
+      };
+      setShop((previous) =>
+        previous
+          ? {
+              ...previous,
+              settings: nextSettings,
+              menu: {
+                ...previous.menu,
+                name: nextSettings.name,
+                isOpen: nextSettings.isOpen,
+                pausedReason: nextSettings.pausedReason,
+                orderHours: nextSettings.orderHours,
+                revision: previous.menu.revision + 1,
+              },
+            }
+          : previous,
+      );
+      setSavingSettings(false);
+      return true;
+    }
+
+    const result = await patchShopSettings(shop.menu.slug, patch);
+
+    if (result.kind === "ok") {
+      const { settings, menu } = result.data;
+      setShop((previous) => {
+        if (!previous) return previous;
+        const nextMenu = menu
+          ? menu
+          : {
+              ...previous.menu,
+              name: settings.name,
+              isOpen: settings.isOpen,
+              pausedReason: settings.pausedReason,
+              orderHours: settings.orderHours,
+            };
+        if (menu) {
+          const reconciled = reconcileDrafts(
+            previous.menu,
+            menu,
+            draftsRef.current,
+            orderIdsRef.current,
+          );
+          setDrafts(reconciled.drafts);
+          setOrderIds(reconciled.orderIds);
+        }
+        return {
+          ...previous,
+          settings,
+          menu: nextMenu,
+        };
+      });
+      if (!menu) {
+        void loadShop({ isRefresh: true, silent: true });
+      }
+      setSavingSettings(false);
+      return true;
+    }
+
+    if (result.kind === "unauthenticated") {
+      setMode("unauthenticated");
+    } else if (result.kind === "no_shop") {
+      setMode("no_shop");
+    } else {
+      setSettingsError(sellerResultMessage(result));
+    }
+
+    setSavingSettings(false);
+    return false;
+  }
+
   async function handlePublish() {
-    if (!shop || !evaluation.proposal) return;
+    if (!shop || (!evaluation.proposal && !evaluation.catalogUpdate)) return;
 
     setPublishing(true);
     setPublishError(null);
@@ -246,8 +465,14 @@ export function SellerDashboard() {
     setConflict(null);
 
     if (mode === "fixture") {
-      const outcome = applyProposalToMenuFixture(shop.menu, evaluation.proposal);
-      if (!outcome.ok) {
+      const outcome =
+        evaluation.hasMetadataChanges && evaluation.catalogUpdate
+          ? applyCatalogUpdateToMenuFixture(shop.menu, evaluation.catalogUpdate)
+          : evaluation.proposal
+            ? applyProposalToMenuFixture(shop.menu, evaluation.proposal)
+            : null;
+
+      if (!outcome || !outcome.ok) {
         setConflict({
           title: "Stale menu conflict",
           message:
@@ -259,6 +484,7 @@ export function SellerDashboard() {
           previous ? { ...previous, menu: outcome.menu } : previous,
         );
         setDrafts(createInitialDrafts(outcome.menu));
+        setOrderIds(outcome.menu.items.map((item) => item.id));
         setProposalNotice(null);
         setPublishSuccess(
           `Published menu updates (Revision ${outcome.menu.revision} · Fixture mode).`,
@@ -268,13 +494,24 @@ export function SellerDashboard() {
       return;
     }
 
-    const result = await publishMenuProposal(shop.menu.slug, evaluation.proposal);
+    const result =
+      evaluation.hasMetadataChanges && evaluation.catalogUpdate
+        ? await updateShopCatalog(shop.menu.slug, evaluation.catalogUpdate)
+        : evaluation.proposal
+          ? await publishMenuProposal(shop.menu.slug, evaluation.proposal)
+          : null;
+
+    if (!result) {
+      setPublishing(false);
+      return;
+    }
 
     if (result.kind === "ok") {
       setShop((previous) =>
         previous ? { ...previous, menu: result.data } : previous,
       );
       setDrafts(createInitialDrafts(result.data));
+      setOrderIds(result.data.items.map((item) => item.id));
       setProposalNotice(null);
       setPublishSuccess(
         `Menu published successfully (Revision ${result.data.revision}).`,
@@ -340,8 +577,15 @@ export function SellerDashboard() {
         });
       } else {
         setShop(outcome.shop);
-        if (action === "confirm" && evaluation.changedItems.length === 0) {
-          setDrafts(createInitialDrafts(outcome.shop.menu));
+        if (action === "confirm") {
+          const reconciled = reconcileDrafts(
+            shop.menu,
+            outcome.shop.menu,
+            draftsRef.current,
+            orderIdsRef.current,
+          );
+          setDrafts(reconciled.drafts);
+          setOrderIds(reconciled.orderIds);
         }
       }
       setBusyOrderIds((previous) => ({ ...previous, [orderId]: undefined }));
@@ -550,11 +794,13 @@ export function SellerDashboard() {
     <main className="mx-auto w-full max-w-xl px-4 pb-16 pt-4 sm:px-6 sm:pt-7">
       <header className="overflow-hidden rounded-3xl border border-[#68412D]/20 bg-[#30180F] text-[#FFF6E9] shadow-[0_20px_48px_-20px_rgba(48,24,15,0.48)]">
         <div className="px-5 pb-5 pt-5">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span
-                  className="inline-block h-2 w-2 rounded-full bg-[#C58B45]"
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    isShopOpen ? "bg-emerald-400" : "bg-[#C47756]"
+                  }`}
                   aria-hidden="true"
                 />
                 <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C58B45]">
@@ -574,22 +820,63 @@ export function SellerDashboard() {
                 <span className="rounded-full border border-[#C58B45]/40 bg-[#68412D]/50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FFF6E9]">
                   Rev {shop.menu.revision}
                 </span>
+                {effectiveSettings.upiId ? (
+                  <span className="rounded-full border border-[#E8D5B9]/25 bg-[#68412D]/40 px-2 py-0.5 text-[10px] font-medium text-[#E8D5B9]">
+                    UPI Ready
+                  </span>
+                ) : null}
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={savingSettings}
+                aria-pressed={isShopOpen}
+                onClick={() => void handleSaveSettings({ isOpen: !isShopOpen })}
+                className={`min-h-9 rounded-xl border px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                  isShopOpen
+                    ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"
+                    : "border-[#C47756] bg-[#C47756]/30 text-[#FFF6E9] hover:bg-[#C47756]/45"
+                }`}
+              >
+                {isShopOpen ? "Shop Open" : "Shop Paused"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsError(null);
+                  setSettingsOpen(true);
+                }}
+                className="min-h-9 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3 py-1 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D]"
+              >
+                Settings
+              </button>
+              <button
+                type="button"
+                aria-pressed={soundAlertsEnabled}
+                onClick={handleToggleSoundAlerts}
+                title="Play a gentle chime when new pending orders arrive"
+                className={`min-h-9 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  soundAlertsEnabled
+                    ? "border-[#C58B45] bg-[#C58B45]/25 text-[#FFF6E9]"
+                    : "border-[#E8D5B9]/20 bg-transparent text-[#E8D5B9]/80 hover:text-[#FFF6E9]"
+                }`}
+              >
+                {soundAlertsEnabled ? "Chime: On" : "Chime: Muted"}
+              </button>
               <button
                 type="button"
                 onClick={() => void loadShop({ isRefresh: true })}
                 disabled={refreshing}
-                className="min-h-10 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3.5 py-1.5 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] active:scale-[0.98] disabled:opacity-50"
+                className="min-h-9 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3 py-1 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] active:scale-[0.98] disabled:opacity-50"
               >
                 {refreshing ? "Syncing…" : "Refresh"}
               </button>
               <form action={signOutAction}>
                 <button
                   type="submit"
-                  className="min-h-10 rounded-xl border border-[#E8D5B9]/20 bg-transparent px-3 py-1.5 text-xs font-medium text-[#E8D5B9] transition-colors hover:border-[#E8D5B9]/40 hover:text-[#FFF6E9]"
+                  className="min-h-9 rounded-xl border border-[#E8D5B9]/20 bg-transparent px-2.5 py-1 text-xs font-medium text-[#E8D5B9] transition-colors hover:border-[#E8D5B9]/40 hover:text-[#FFF6E9]"
                 >
                   Sign out
                 </button>
@@ -597,13 +884,19 @@ export function SellerDashboard() {
             </div>
           </div>
 
+          {!isShopOpen && effectiveSettings.pausedReason ? (
+            <p className="mt-3 rounded-2xl border border-[#C47756]/50 bg-[#C47756]/25 px-3.5 py-2 text-xs text-[#FFF6E9]">
+              <strong>Paused note:</strong> {effectiveSettings.pausedReason}
+            </p>
+          ) : null}
+
           <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl border border-[#E8D5B9]/15 bg-[#68412D]/35 p-3">
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#E8D5B9]/80">
                 Available
               </p>
               <p className="mt-0.5 text-base font-semibold tabular-nums text-[#FFF6E9]">
-                {activeDishCount}/{shop.menu.items.length}
+                {activeDishCount}/{activeTotalDishCount}
               </p>
             </div>
             <div className="border-x border-[#E8D5B9]/15 px-3">
@@ -634,7 +927,11 @@ export function SellerDashboard() {
         ) : null}
       </header>
 
-      <StorefrontShareCard slug={shop.menu.slug} name={shop.menu.name} />
+      <StorefrontShareCard
+        slug={shop.menu.slug}
+        name={shop.menu.name}
+        orderHours={effectiveSettings.orderHours || shop.menu.orderHours}
+      />
 
       {loadError ? (
         <p
@@ -690,7 +987,9 @@ export function SellerDashboard() {
         {activeTab === "menu" ? (
           <MenuReviewPanel
             menu={shop.menu}
+            templates={shop.templates ?? []}
             drafts={drafts}
+            orderIds={orderIds}
             evaluation={evaluation}
             isFixtureMode={mode === "fixture"}
             publishing={publishing}
@@ -701,14 +1000,17 @@ export function SellerDashboard() {
             conflict={conflict?.source === "menu" ? conflict : null}
             onProposal={handleProposal}
             onUpdateItemDraft={handleUpdateItemDraft}
+            onReorderItems={handleReorderItems}
             onResetItemDraft={handleResetItemDraft}
             onDiscardAllDrafts={handleDiscardAllDrafts}
             onPublish={() => void handlePublish()}
             onRefresh={() => void loadShop({ isRefresh: true })}
             onProductAdded={handleProductAdded}
+            onTemplatesChange={handleTemplatesChange}
           />
         ) : (
           <OrdersPanel
+            shopSlug={shop.menu.slug}
             orders={shop.orders}
             busyOrderIds={busyOrderIds}
             orderErrors={orderErrors}
@@ -724,6 +1026,17 @@ export function SellerDashboard() {
           />
         )}
       </div>
+
+      {settingsOpen ? (
+        <ShopSettingsPanel
+          shopSlug={shop.menu.slug}
+          settings={effectiveSettings}
+          saving={savingSettings}
+          error={settingsError}
+          onSave={handleSaveSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      ) : null}
     </main>
   );
 }

@@ -1,7 +1,8 @@
 import { proposeMenu } from "@/lib/adaption";
-import { apiErrorResponse, requireSellerWrite } from "@/lib/api";
+import { apiErrorResponse, rateLimitResponse, requireSellerWrite } from "@/lib/api";
 import { getOwnedMenu } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
+import { getClientIp } from "@/lib/rateLimit";
 import { isShopSlug, parseProposalText } from "@/lib/validation";
 
 /**
@@ -19,6 +20,12 @@ export async function POST(
 
   const { shopSlug } = await context.params;
   if (!isShopSlug(shopSlug)) return jsonError(404, "not_found");
+
+  const limited = rateLimitResponse(
+    `ai:proposals:${guard.userId}:${getClientIp(request)}`,
+    { limit: 20, windowMs: 60_000 },
+  );
+  if (limited) return limited;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;

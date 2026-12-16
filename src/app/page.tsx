@@ -29,6 +29,25 @@ function MicIcon(): ReactElement {
   );
 }
 
+function SplitScreenIcon(): ReactElement {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M12 4v16" />
+    </svg>
+  );
+}
+
 function ArrowIcon(): ReactElement {
   return (
     <svg
@@ -112,6 +131,26 @@ export default function HomePage(): ReactElement {
               </div>
 
               <Link
+                href="/demo"
+                className="group inline-flex min-h-[3.25rem] w-full items-center justify-between gap-3 rounded-control border border-brand/35 bg-brand-soft/70 px-4 py-3 transition hover:border-brand hover:bg-brand-soft"
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand text-white">
+                    <SplitScreenIcon />
+                  </span>
+                  <span className="min-w-0 text-left">
+                    <span className="block text-sm font-semibold text-ink group-hover:text-brand-strong">
+                      Try live split-screen demo
+                    </span>
+                    <span className="block text-xs text-ink-muted">
+                      Seller console + buyer storefront · No sign-in required
+                    </span>
+                  </span>
+                </span>
+                <ArrowIcon />
+              </Link>
+
+              <Link
                 href="/s/meenas-tiffin"
                 className="group inline-flex min-h-[3rem] w-full items-center gap-3 rounded-control border border-line bg-card px-4 py-3 transition hover:border-brand/30 hover:text-brand-strong"
               >
@@ -123,7 +162,7 @@ export default function HomePage(): ReactElement {
                     See a fictional example shop
                   </span>
                   <span className="block text-xs text-ink-muted">
-                    Demo · Meena&apos;s Tiffin
+                    Storefront · Meena&apos;s Tiffin
                   </span>
                 </span>
               </Link>

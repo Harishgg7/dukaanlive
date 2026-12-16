@@ -1,25 +1,52 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import { MenuInput } from "@/features/menu-input/MenuInput";
-import type { MenuProposal, ShopItem, ShopMenu } from "@/lib/contracts";
+import type {
+  DietaryTag,
+  MenuProposal,
+  MenuTemplate,
+  ShopItem,
+  ShopMenu,
+} from "@/lib/contracts";
 import { getFixtureProposal } from "@/lib/fixtures";
 import { formatPaise } from "@/lib/money";
-import { MAX_PROPOSAL_CHANGES, MAX_STOCK } from "@/lib/validation";
+import {
+  DIETARY_TAGS,
+  MAX_CATALOG_CHANGES,
+  MAX_CATEGORY,
+  MAX_IMAGE_URL,
+  MAX_ITEM_DESCRIPTION,
+  MAX_ITEM_NAME,
+  MAX_PROPOSAL_CHANGES,
+  MAX_STOCK,
+  isSafeImageUrl,
+} from "@/lib/validation";
 
 import { AddProductPanel } from "./AddProductPanel";
-import { parseRupeesToPaise, parseStockInput } from "./menuDraft";
+import { BatchCatalogPanel } from "./BatchCatalogPanel";
+import { TemplatesPanel } from "./TemplatesPanel";
+import { compressImageFileToDataUri } from "./imageUpload";
+import {
+  createItemDraft,
+  dietaryLabel,
+  parseRupeesToPaise,
+  parseStockInput,
+} from "./menuDraft";
 import type {
   ConflictAlert,
   DraftEvaluation,
+  ItemFieldErrors,
   MenuDraftMap,
   MenuItemDraft,
 } from "./types";
 
 export type MenuReviewPanelProps = {
   menu: ShopMenu;
+  templates: MenuTemplate[];
   drafts: MenuDraftMap;
+  orderIds: string[];
   evaluation: DraftEvaluation;
   isFixtureMode: boolean;
   publishing: boolean;
@@ -30,14 +57,58 @@ export type MenuReviewPanelProps = {
   conflict: ConflictAlert | null;
   onProposal: (proposal: MenuProposal) => void;
   onUpdateItemDraft: (itemId: string, patch: Partial<MenuItemDraft>) => void;
+  onReorderItems: (nextOrderIds: string[]) => void;
   onResetItemDraft: (itemId: string) => void;
   onDiscardAllDrafts: () => void;
   onPublish: () => void;
   onRefresh: () => void;
   onProductAdded: (menu: ShopMenu) => void;
+  onTemplatesChange: (templates: MenuTemplate[]) => void;
 };
 
-function DishMonogram({ name, soldOut }: { name: string; soldOut: boolean }) {
+function DietaryBadge({ dietary }: { dietary: DietaryTag }) {
+  const dotClass =
+    dietary === "veg"
+      ? "bg-emerald-600 border-emerald-700"
+      : dietary === "egg"
+        ? "bg-amber-500 border-amber-700"
+        : "bg-[#B93829] border-[#8A2217]";
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-0.5 text-[10px] font-semibold text-[#30180F]">
+      <span
+        aria-hidden="true"
+        className={`inline-block h-2 w-2 rounded-full border ${dotClass}`}
+      />
+      {dietaryLabel(dietary)}
+    </span>
+  );
+}
+
+function DishAvatar({
+  name,
+  imageUrl,
+  soldOut,
+}: {
+  name: string;
+  imageUrl?: string;
+  soldOut: boolean;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const validSrc = imageUrl && isSafeImageUrl(imageUrl) && !imgFailed ? imageUrl : "";
+
+  if (validSrc) {
+    return (
+      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9]">
+        <img
+          src={validSrc}
+          alt={name}
+          onError={() => setImgFailed(true)}
+          className={`h-full w-full object-cover ${soldOut ? "opacity-60 grayscale" : ""}`}
+        />
+      </div>
+    );
+  }
+
   const initial = name.trim().charAt(0).toUpperCase() || "D";
   return (
     <div
@@ -61,29 +132,49 @@ function DishMonogram({ name, soldOut }: { name: string; soldOut: boolean }) {
 function MenuItemEditorCard({
   item,
   draft,
-  priceError,
-  stockError,
+  errors,
+  canMoveUp,
+  canMoveDown,
   disabled,
   onUpdate,
+  onMove,
   onReset,
 }: {
   item: ShopItem;
   draft: MenuItemDraft;
-  priceError?: string;
-  stockError?: string;
+  errors?: ItemFieldErrors;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
   disabled: boolean;
   onUpdate: (patch: Partial<MenuItemDraft>) => void;
+  onMove: (direction: "up" | "down") => void;
   onReset: () => void;
 }) {
   const priceId = useId();
   const stockId = useId();
+  const nameId = useId();
+  const descId = useId();
+  const catId = useId();
+  const imgUrlId = useId();
+  const imgFileId = useId();
+
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const parsedPrice = parseRupeesToPaise(draft.priceInput);
   const parsedStock = parseStockInput(draft.stockInput);
   const priceChanged = parsedPrice !== null && parsedPrice !== item.pricePaise;
   const stockChanged = parsedStock !== null && parsedStock !== item.stock;
   const soldOutChanged = draft.soldOut !== item.soldOut;
-  const hasChanges = priceChanged || stockChanged || soldOutChanged;
+  const metadataChanged =
+    draft.nameInput.trim() !== item.name ||
+    draft.descriptionInput.trim() !== item.description ||
+    draft.categoryInput.trim() !== (item.category ?? "") ||
+    draft.dietary !== (item.dietary ?? "veg") ||
+    draft.imageUrlInput.trim() !== (item.imageUrl ?? "") ||
+    draft.archived !== (item.archived ?? false);
+
+  const hasChanges = priceChanged || stockChanged || soldOutChanged || metadataChanged;
 
   function stepStock(delta: number) {
     const base = parsedStock ?? item.stock;
@@ -94,45 +185,98 @@ function MenuItemEditorCard({
     });
   }
 
+  async function handlePhotoUpload(file: File | undefined) {
+    if (!file) return;
+    setUploadError(null);
+    const result = await compressImageFileToDataUri(file, { maxDimension: 520 });
+    if (!result.ok) {
+      setUploadError(result.error);
+      return;
+    }
+    onUpdate({ imageUrlInput: result.dataUrl });
+  }
+
   return (
     <li
       className={`rounded-3xl border bg-[#FFFDF9] p-5 shadow-[0_10px_28px_-18px_rgba(48,24,15,0.22)] transition-all ${
-        hasChanges
-          ? "border-[#C58B45] ring-2 ring-[#C58B45]/20"
-          : "border-[#E8D5B9]"
+        draft.archived
+          ? "border-[#E8D5B9] bg-[#FFF6E9]/70 opacity-85"
+          : hasChanges
+            ? "border-[#C58B45] ring-2 ring-[#C58B45]/20"
+            : "border-[#E8D5B9]"
       }`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3.5">
-          <DishMonogram name={item.name} soldOut={item.soldOut} />
+          <DishAvatar
+            name={draft.nameInput || item.name}
+            imageUrl={draft.imageUrlInput}
+            soldOut={draft.soldOut}
+          />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-serif text-lg font-semibold tracking-tight text-[#30180F]">
-                {item.name}
+                {draft.nameInput.trim() || item.name}
               </h3>
+              <DietaryBadge dietary={draft.dietary} />
+              {draft.categoryInput.trim() ? (
+                <span className="rounded-full border border-[#E8D5B9] bg-[#FFFDF9] px-2 py-0.5 text-[10px] font-semibold text-[#68412D]">
+                  {draft.categoryInput.trim()}
+                </span>
+              ) : null}
               {hasChanges ? (
                 <span className="rounded-full bg-[#C58B45]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#30180F]">
                   Draft edit
                 </span>
               ) : null}
+              {draft.archived ? (
+                <span className="rounded-full bg-[#C47756]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#30180F]">
+                  Archived
+                </span>
+              ) : null}
             </div>
-            {item.description ? (
+            {draft.descriptionInput.trim() ? (
               <p className="mt-1 text-sm leading-relaxed text-[#68412D]">
-                {item.description}
+                {draft.descriptionInput.trim()}
               </p>
             ) : null}
           </div>
         </div>
 
-        <span
-          className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-            item.soldOut
-              ? "border-[#C47756]/40 bg-[#C47756]/15 text-[#30180F]"
-              : "border-[#C58B45]/45 bg-[#C58B45]/18 text-[#30180F]"
-          }`}
-        >
-          {item.soldOut ? "Sold out" : "Published"}
-        </span>
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <span
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+              item.soldOut
+                ? "border-[#C47756]/40 bg-[#C47756]/15 text-[#30180F]"
+                : "border-[#C58B45]/45 bg-[#C58B45]/18 text-[#30180F]"
+            }`}
+          >
+            {item.soldOut ? "Sold out" : "Published"}
+          </span>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={disabled || !canMoveUp}
+              onClick={() => onMove("up")}
+              aria-label={`Move ${item.name} up`}
+              title="Move up"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/60 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !canMoveDown}
+              onClick={() => onMove("down")}
+              aria-label={`Move ${item.name} down`}
+              title="Move down"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/60 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              ↓
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#E8D5B9]/80 bg-[#FFF6E9] px-3.5 py-2.5 text-xs text-[#68412D]">
@@ -185,7 +329,7 @@ function MenuItemEditorCard({
                   hasProposalPrice: false,
                 })
               }
-              aria-invalid={Boolean(priceError)}
+              aria-invalid={Boolean(errors?.price)}
               className="min-h-12 w-full bg-transparent px-2 py-2 text-sm font-semibold tabular-nums text-[#30180F] focus:outline-none disabled:opacity-60"
             />
             {parsedPrice !== null ? (
@@ -194,9 +338,9 @@ function MenuItemEditorCard({
               </span>
             ) : null}
           </div>
-          {priceError ? (
+          {errors?.price ? (
             <p className="mt-1.5 text-xs font-medium text-[#C47756]">
-              {priceError}
+              {errors.price}
             </p>
           ) : null}
         </div>
@@ -237,7 +381,7 @@ function MenuItemEditorCard({
                   hasProposalStock: false,
                 })
               }
-              aria-invalid={Boolean(stockError)}
+              aria-invalid={Boolean(errors?.stock)}
               className="min-h-12 w-full rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] px-3 py-2 text-center text-sm font-semibold tabular-nums text-[#30180F] focus:border-[#C58B45] focus:outline-none focus:ring-2 focus:ring-[#C58B45]/25 disabled:opacity-60"
             />
             <button
@@ -250,9 +394,9 @@ function MenuItemEditorCard({
               +
             </button>
           </div>
-          {stockError ? (
+          {errors?.stock ? (
             <p className="mt-1.5 text-xs font-medium text-[#C47756]">
-              {stockError}
+              {errors.stock}
             </p>
           ) : null}
         </div>
@@ -308,8 +452,32 @@ function MenuItemEditorCard({
         </div>
       </div>
 
-      {hasChanges ? (
-        <div className="mt-3 flex justify-end">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8D5B9]/60 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={disabled}
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((prev) => !prev)}
+            className="min-h-9 rounded-xl border border-[#E8D5B9] bg-[#FFF6E9] px-3 text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/50 disabled:opacity-50"
+          >
+            {detailsOpen ? "Hide dish details" : "Edit details & photo"}
+          </button>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onUpdate({ archived: !draft.archived })}
+            className={`min-h-9 rounded-xl border px-3 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              draft.archived
+                ? "border-[#C58B45] bg-[#C58B45]/20 text-[#30180F]"
+                : "border-[#E8D5B9] bg-[#FFFDF9] text-[#68412D] hover:border-[#C47756] hover:text-[#30180F]"
+            }`}
+          >
+            {draft.archived ? "Restore item" : "Archive"}
+          </button>
+        </div>
+
+        {hasChanges ? (
           <button
             type="button"
             disabled={disabled}
@@ -318,6 +486,171 @@ function MenuItemEditorCard({
           >
             Reset {item.name}
           </button>
+        ) : null}
+      </div>
+
+      {detailsOpen ? (
+        <div className="mt-3 space-y-3 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-3.5 text-xs">
+          <div>
+            <label
+              htmlFor={nameId}
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
+              Dish name
+            </label>
+            <input
+              id={nameId}
+              type="text"
+              maxLength={MAX_ITEM_NAME}
+              value={draft.nameInput}
+              disabled={disabled}
+              onChange={(event) => onUpdate({ nameInput: event.target.value })}
+              className="mt-1 min-h-10 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3 font-medium text-[#30180F]"
+            />
+            {errors?.name ? (
+              <p className="mt-1 text-xs text-[#C47756]">{errors.name}</p>
+            ) : null}
+          </div>
+
+          <div>
+            <label
+              htmlFor={descId}
+              className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
+              Description
+            </label>
+            <textarea
+              id={descId}
+              rows={2}
+              maxLength={MAX_ITEM_DESCRIPTION}
+              value={draft.descriptionInput}
+              disabled={disabled}
+              onChange={(event) =>
+                onUpdate({ descriptionInput: event.target.value })
+              }
+              className="mt-1 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3 py-2 text-[#30180F]"
+            />
+            {errors?.description ? (
+              <p className="mt-1 text-xs text-[#C47756]">{errors.description}</p>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor={catId}
+                className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+              >
+                Category
+              </label>
+              <input
+                id={catId}
+                type="text"
+                maxLength={MAX_CATEGORY}
+                value={draft.categoryInput}
+                disabled={disabled}
+                onChange={(event) =>
+                  onUpdate({ categoryInput: event.target.value })
+                }
+                placeholder="Tiffin"
+                className="mt-1 min-h-10 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3 text-[#30180F]"
+              />
+              {errors?.category ? (
+                <p className="mt-1 text-xs text-[#C47756]">{errors.category}</p>
+              ) : null}
+            </div>
+
+            <div>
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
+                Dietary tag
+              </span>
+              <div
+                className="mt-1 grid grid-cols-3 gap-1 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] p-1"
+                role="group"
+                aria-label={`Dietary tag for ${item.name}`}
+              >
+                {DIETARY_TAGS.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={draft.dietary === tag}
+                    onClick={() => onUpdate({ dietary: tag })}
+                    className={`min-h-8 rounded-lg px-2 text-[11px] font-semibold ${
+                      draft.dietary === tag
+                        ? "bg-[#30180F] text-[#FFF6E9]"
+                        : "text-[#68412D]"
+                    }`}
+                  >
+                    {dietaryLabel(tag)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor={imgFileId} className="block font-medium text-[#68412D]">
+                Upload photo
+              </label>
+              <input
+                id={imgFileId}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                disabled={disabled}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  void handlePhotoUpload(file);
+                  event.target.value = "";
+                }}
+                className="mt-1 block w-full text-xs text-[#68412D] file:mr-2 file:rounded-lg file:border file:border-[#E8D5B9] file:bg-[#FFFDF9] file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-[#30180F]"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={imgUrlId} className="block font-medium text-[#68412D]">
+                Or https:// image URL
+              </label>
+              <input
+                id={imgUrlId}
+                type="url"
+                maxLength={MAX_IMAGE_URL}
+                disabled={disabled}
+                value={
+                  draft.imageUrlInput.startsWith("data:") ? "" : draft.imageUrlInput
+                }
+                onChange={(event) => {
+                  setUploadError(null);
+                  onUpdate({ imageUrlInput: event.target.value });
+                }}
+                placeholder="https://..."
+                className="mt-1 min-h-9 w-full rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-2.5 text-[#30180F]"
+              />
+            </div>
+          </div>
+
+          {uploadError || errors?.imageUrl ? (
+            <p className="text-xs font-medium text-[#C47756]">
+              {uploadError ?? errors?.imageUrl}
+            </p>
+          ) : null}
+
+          {draft.imageUrlInput ? (
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  setUploadError(null);
+                  onUpdate({ imageUrlInput: "" });
+                }}
+                className="text-xs font-semibold text-[#C47756] underline"
+              >
+                Remove photo
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -326,7 +659,9 @@ function MenuItemEditorCard({
 
 export function MenuReviewPanel({
   menu,
+  templates,
   drafts,
+  orderIds,
   evaluation,
   isFixtureMode,
   publishing,
@@ -337,26 +672,78 @@ export function MenuReviewPanel({
   conflict,
   onProposal,
   onUpdateItemDraft,
+  onReorderItems,
   onResetItemDraft,
   onDiscardAllDrafts,
   onPublish,
   onRefresh,
   onProductAdded,
+  onTemplatesChange,
 }: MenuReviewPanelProps) {
   const headingId = useId();
+  const [showArchived, setShowArchived] = useState(false);
+
   const hasDraftChanges = evaluation.changedItems.length > 0;
-  const canPublish = Boolean(evaluation.proposal) && !publishing && !refreshing;
-  const addProductBlockedReason = isFixtureMode
-    ? "Adding products needs the live backend. This preview cannot save."
-    : publishing
-      ? "Publishing your changes. Add a product once that finishes."
-      : hasDraftChanges
-        ? "You have unpublished menu changes. Publish or discard them first, so adding a product cannot make your draft stale."
-        : null;
+  const canPublish =
+    Boolean(evaluation.proposal || evaluation.catalogUpdate) &&
+    !publishing &&
+    !refreshing;
+
+  const addProductBlockedReason = publishing
+    ? "Publishing your changes. Add a product once that finishes."
+    : hasDraftChanges
+      ? "You have unpublished menu changes. Publish or discard them first, so adding a product cannot make your draft stale."
+      : null;
+
+  const itemById = new Map(menu.items.map((item) => [item.id, item]));
+  const orderedItems: ShopItem[] = [];
+  const seen = new Set<string>();
+  for (const id of orderIds) {
+    const item = itemById.get(id);
+    if (item && !seen.has(id)) {
+      seen.add(id);
+      orderedItems.push(item);
+    }
+  }
+  for (const item of menu.items) {
+    if (!seen.has(item.id)) orderedItems.push(item);
+  }
+
+  const archivedCount = orderedItems.filter(
+    (item) => drafts[item.id]?.archived ?? item.archived ?? false,
+  ).length;
+
+  const visibleItems = showArchived
+    ? orderedItems
+    : orderedItems.filter(
+        (item) => !(drafts[item.id]?.archived ?? item.archived ?? false),
+      );
+
+  const maxChangesAllowed = evaluation.hasMetadataChanges
+    ? MAX_CATALOG_CHANGES
+    : MAX_PROPOSAL_CHANGES;
 
   function loadFixtureDraft() {
     const sample = getFixtureProposal();
     onProposal({ ...sample, revision: menu.revision });
+  }
+
+  function moveVisibleItem(itemId: string, direction: "up" | "down") {
+    const visibleIndex = visibleItems.findIndex((entry) => entry.id === itemId);
+    if (visibleIndex === -1) return;
+    const neighborIndex = direction === "up" ? visibleIndex - 1 : visibleIndex + 1;
+    const neighbor = visibleItems[neighborIndex];
+    if (!neighbor) return;
+
+    const baseOrder = orderedItems.map((entry) => entry.id);
+    const aIdx = baseOrder.indexOf(itemId);
+    const bIdx = baseOrder.indexOf(neighbor.id);
+    if (aIdx === -1 || bIdx === -1) return;
+
+    const nextOrder = [...baseOrder];
+    nextOrder[aIdx] = neighbor.id;
+    nextOrder[bIdx] = itemId;
+    onReorderItems(nextOrder);
   }
 
   return (
@@ -413,7 +800,15 @@ export function MenuReviewPanel({
       ) : null}
 
       <AddProductPanel
-        shopSlug={menu.slug}
+        menu={menu}
+        isFixtureMode={isFixtureMode}
+        disabledReason={addProductBlockedReason}
+        onAdded={onProductAdded}
+      />
+
+      <BatchCatalogPanel
+        menu={menu}
+        isFixtureMode={isFixtureMode}
         disabledReason={addProductBlockedReason}
         onAdded={onProductAdded}
       />
@@ -435,6 +830,15 @@ export function MenuReviewPanel({
         </div>
       ) : null}
 
+      <TemplatesPanel
+        menu={menu}
+        templates={templates}
+        isFixtureMode={isFixtureMode}
+        hasDraftChanges={hasDraftChanges}
+        onTemplatesChange={onTemplatesChange}
+        onMenuApplied={onProductAdded}
+      />
+
       <section aria-labelledby={headingId} className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
@@ -448,21 +852,36 @@ export function MenuReviewPanel({
               Published menu
             </h2>
             <p className="text-xs text-[#68412D]">
-              {menu.items.length} {menu.items.length === 1 ? "item" : "items"} ·
+              {menu.items.length - archivedCount}{" "}
+              {menu.items.length - archivedCount === 1 ? "active item" : "active items"} ·
               Revision {menu.revision}
             </p>
           </div>
 
-          {hasDraftChanges ? (
-            <button
-              type="button"
-              onClick={onDiscardAllDrafts}
-              disabled={publishing}
-              className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
-            >
-              Discard draft
-            </button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {archivedCount > 0 ? (
+              <button
+                type="button"
+                aria-pressed={showArchived}
+                onClick={() => setShowArchived((prev) => !prev)}
+                className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3 text-xs font-semibold text-[#68412D] hover:bg-[#E8D5B9]/40"
+              >
+                {showArchived
+                  ? `Hide archived (${archivedCount})`
+                  : `Show archived (${archivedCount})`}
+              </button>
+            ) : null}
+            {hasDraftChanges ? (
+              <button
+                type="button"
+                onClick={onDiscardAllDrafts}
+                disabled={publishing}
+                className="min-h-10 rounded-xl border border-[#E8D5B9] bg-[#FFFDF9] px-3.5 py-1.5 text-xs font-semibold text-[#68412D] transition-colors hover:bg-[#E8D5B9]/40 hover:text-[#30180F] disabled:opacity-50"
+              >
+                Discard draft
+              </button>
+            ) : null}
+          </div>
         </div>
 
         {hasDraftChanges ? (
@@ -475,7 +894,7 @@ export function MenuReviewPanel({
                 />
                 <h3 className="font-serif text-base font-semibold text-[#30180F]">
                   Ready to publish ({evaluation.changedItems.length}{" "}
-                  {evaluation.changedItems.length === 1 ? "item" : "items"})
+                  {evaluation.changedItems.length === 1 ? "update" : "updates"})
                 </h3>
               </div>
               <span className="rounded-full border border-[#E8D5B9] bg-[#FFFDF9] px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#68412D]">
@@ -504,8 +923,7 @@ export function MenuReviewPanel({
                 role="alert"
                 className="mt-3 text-xs font-semibold text-[#C47756]"
               >
-                You can publish at most {MAX_PROPOSAL_CHANGES} item changes at
-                once.
+                You can publish at most {maxChangesAllowed} item changes at once.
               </p>
             ) : null}
 
@@ -527,47 +945,48 @@ export function MenuReviewPanel({
                 {publishing
                   ? "Publishing…"
                   : `Publish ${evaluation.changedItems.length} ${
-                      evaluation.changedItems.length === 1
-                        ? "change"
-                        : "changes"
+                      evaluation.changedItems.length === 1 ? "change" : "changes"
                     }`}
               </button>
             </div>
           </div>
         ) : null}
 
-        {menu.items.length === 0 ? (
+        {visibleItems.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-[#C58B45]/50 bg-[#FFFDF9] p-7 text-center">
             <p className="font-serif text-lg font-semibold text-[#30180F]">
-              Your shop is live but empty
+              {menu.items.length === 0
+                ? "Your shop is live but empty"
+                : "All items are archived"}
             </p>
             <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-[#68412D]">
-              Add your first product above. Buyers see it on{" "}
-              <span className="font-mono text-xs">/s/{menu.slug}</span> as soon as
-              it is saved.
+              {menu.items.length === 0 ? (
+                <>
+                  Add your first product above. Buyers see it on{" "}
+                  <span className="font-mono text-xs">/s/{menu.slug}</span> as
+                  soon as it is saved.
+                </>
+              ) : (
+                "Click Show archived above to restore items to your menu."
+              )}
             </p>
           </div>
         ) : (
           <ul className="space-y-4">
-            {menu.items.map((item) => {
-              const draft = drafts[item.id] ?? {
-                priceInput: String(item.pricePaise / 100),
-                stockInput: String(item.stock),
-                soldOut: item.soldOut,
-                hasProposalPrice: false,
-                hasProposalStock: false,
-                hasProposalSoldOut: false,
-              };
+            {visibleItems.map((item, idx) => {
+              const draft = drafts[item.id] ?? createItemDraft(item);
               const errors = evaluation.fieldErrors[item.id];
               return (
                 <MenuItemEditorCard
                   key={item.id}
                   item={item}
                   draft={draft}
-                  priceError={errors?.price}
-                  stockError={errors?.stock}
+                  errors={errors}
+                  canMoveUp={idx > 0}
+                  canMoveDown={idx < visibleItems.length - 1}
                   disabled={publishing}
                   onUpdate={(patch) => onUpdateItemDraft(item.id, patch)}
+                  onMove={(direction) => moveVisibleItem(item.id, direction)}
                   onReset={() => onResetItemDraft(item.id)}
                 />
               );

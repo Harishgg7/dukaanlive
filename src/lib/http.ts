@@ -2,10 +2,20 @@ import { getConfiguredSiteOrigin } from "@/lib/env";
 import { MAX_REQUEST_BYTES } from "@/lib/validation";
 
 /** Error body shape shared by every endpoint: `{ error: string }`. */
-export function jsonError(status: number, error: string): Response {
+export function jsonError(
+  status: number,
+  error: string,
+  extraHeaders?: Record<string, string>,
+): Response {
   return Response.json(
     { error },
-    { status, headers: { "cache-control": "private, no-store, max-age=0" } },
+    {
+      status,
+      headers: {
+        "cache-control": "private, no-store, max-age=0",
+        ...extraHeaders,
+      },
+    },
   );
 }
 

@@ -1,13 +1,14 @@
 import { apiErrorResponse, requireSellerWrite } from "@/lib/api";
-import { publishMenu } from "@/lib/db";
+import { publishMenuV2 } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
 import { isShopSlug, parseMenuProposal } from "@/lib/validation";
 
 /**
  * POST /api/seller/[shopSlug]/publish (MenuProposal) -> ShopMenu
  *
- * The only path that writes menu changes. Requires the current revision;
- * ownership, revision and item ids are re-checked inside the SQL transaction.
+ * The only path that writes menu price/stock/soldOut changes from proposals.
+ * Requires the current revision; ownership, revision and item ids are
+ * re-checked inside the SQL transaction.
  */
 export async function POST(
   request: Request,
@@ -26,11 +27,12 @@ export async function POST(
   if (!parsed.ok) return jsonError(400, parsed.error);
 
   try {
-    const outcome = await publishMenu(
+    const outcome = await publishMenuV2(
       shopSlug,
       guard.userId,
       parsed.value.revision,
       parsed.value.changes,
+      parsed.value.reorderIds,
     );
 
     switch (outcome.status) {

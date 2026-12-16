@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { apiErrorResponse } from "@/lib/api";
+import { apiErrorResponse, rateLimitResponse } from "@/lib/api";
 import type { OrderReceipt } from "@/lib/contracts";
 import { checkoutOrder } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
+import { buildUpiPaymentUri } from "@/lib/qr";
+import { getClientIp } from "@/lib/rateLimit";
 import {
   canonicalOrderRequestJson,
   isShopSlug,
@@ -15,7 +17,8 @@ import { buildWhatsAppUrl } from "@/lib/whatsapp";
  * POST /api/shops/[shopSlug]/orders -> OrderReceipt
  *
  * Prices and totals come from stored menu rows inside the RPC. The response is
- * private and carries the only WhatsApp link in the system.
+ * private and carries the only WhatsApp link (and optional UPI payment URI) in
+ * the system.
  */
 export async function POST(
   request: Request,
@@ -23,6 +26,12 @@ export async function POST(
 ) {
   const { shopSlug } = await context.params;
   if (!isShopSlug(shopSlug)) return jsonError(404, "not_found");
+
+  const limited = rateLimitResponse(
+    `orders:${shopSlug}:${getClientIp(request)}`,
+    { limit: 20, windowMs: 60_000 },
+  );
+  if (limited) return limited;
 
   const body = await readJsonBody(request);
   if (!body.ok) return body.response;
@@ -43,10 +52,19 @@ export async function POST(
       buyerName: parsed.value.buyerName,
       flatNumber: parsed.value.flatNumber,
       paymentMethod: parsed.value.paymentMethod,
+      fulfillmentType: parsed.value.fulfillmentType,
+      pickupSlot: parsed.value.pickupSlot,
+      buyerNote: parsed.value.buyerNote,
+      buyerPhone: parsed.value.buyerPhone,
     });
 
     switch (outcome.status) {
       case "ok": {
+        const fulfillmentType =
+          outcome.fulfillmentType ?? parsed.value.fulfillmentType;
+        const pickupSlot = outcome.pickupSlot ?? parsed.value.pickupSlot;
+        const buyerNote = outcome.buyerNote ?? parsed.value.buyerNote;
+
         const receipt: OrderReceipt = {
           orderId: outcome.orderId,
           totalPaise: outcome.totalPaise,
@@ -60,8 +78,32 @@ export async function POST(
             paymentMethod: parsed.value.paymentMethod,
             lines: outcome.lines,
             totalPaise: outcome.totalPaise,
+            fulfillmentType,
+            pickupSlot,
+            buyerNote,
+            buyerPhone: parsed.value.buyerPhone,
           }),
         };
+
+        if (fulfillmentType !== undefined) {
+          receipt.fulfillmentType = fulfillmentType;
+        }
+        if (pickupSlot) {
+          receipt.pickupSlot = pickupSlot;
+        }
+        if (buyerNote) {
+          receipt.buyerNote = buyerNote;
+        }
+        if (parsed.value.paymentMethod === "upi" && outcome.shopUpiId) {
+          receipt.upiId = outcome.shopUpiId;
+          receipt.upiUri = buildUpiPaymentUri({
+            upiId: outcome.shopUpiId,
+            shopName: outcome.shopName,
+            amountPaise: outcome.totalPaise,
+            orderId: outcome.orderId,
+          });
+        }
+
         return jsonOk(receipt);
       }
       case "not_found":
@@ -70,6 +112,8 @@ export async function POST(
         return jsonError(400, "validation");
       case "unknown_item":
         return jsonError(400, "unknown_item");
+      case "shop_closed":
+        return jsonError(409, "shop_closed");
       case "insufficient_stock":
         return jsonError(409, "insufficient_stock");
       case "idempotency_conflict":

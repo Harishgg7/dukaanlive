@@ -8,6 +8,7 @@ import { formatPaise } from "@/lib/money";
 type CartBarProps = {
   count: number;
   subtotalPaise: number;
+  shopPaused?: boolean;
   onCheckout: () => void;
 };
 
@@ -15,6 +16,7 @@ type CartBarProps = {
 export function CartBar({
   count,
   subtotalPaise,
+  shopPaused = false,
   onCheckout,
 }: CartBarProps): ReactElement {
   return (
@@ -22,7 +24,7 @@ export function CartBar({
       <div className="mx-auto flex max-w-3xl items-center gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-            Estimated total
+            {shopPaused ? "Shop paused" : "Estimated total"}
           </p>
           <p className="mt-0.5 flex items-baseline gap-2">
             <span className="font-serif text-xl font-semibold tabular-nums text-ink">
@@ -36,10 +38,11 @@ export function CartBar({
         <button
           type="button"
           onClick={onCheckout}
-          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-control bg-brand px-5 text-sm font-semibold text-cream shadow-[0_6px_16px_rgba(180,83,10,0.26)] transition hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-cream active:scale-[0.98]"
+          disabled={shopPaused}
+          className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-control bg-brand px-5 text-sm font-semibold text-cream shadow-[0_6px_16px_rgba(180,83,10,0.26)] transition hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-cream active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Checkout
-          <span aria-hidden="true">→</span>
+          {shopPaused ? "Orders paused" : "Checkout"}
+          {shopPaused ? null : <span aria-hidden="true">→</span>}
         </button>
       </div>
     </div>
@@ -51,6 +54,7 @@ type BasketSummaryProps = {
   cart: CartLine[];
   count: number;
   subtotalPaise: number;
+  shopPaused?: boolean;
   onCheckout: () => void;
 };
 
@@ -60,6 +64,7 @@ export function BasketSummary({
   cart,
   count,
   subtotalPaise,
+  shopPaused = false,
   onCheckout,
 }: BasketSummaryProps): ReactElement {
   const headingId = useId();
@@ -119,11 +124,17 @@ export function BasketSummary({
             <button
               type="button"
               onClick={onCheckout}
-              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-brand px-5 text-sm font-semibold text-cream shadow-[0_6px_16px_rgba(180,83,10,0.24)] transition hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-[0.99]"
+              disabled={shopPaused}
+              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-brand px-5 text-sm font-semibold text-cream shadow-[0_6px_16px_rgba(180,83,10,0.24)] transition hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Checkout
-              <span aria-hidden="true">→</span>
+              {shopPaused ? "Shop paused" : "Checkout"}
+              {shopPaused ? null : <span aria-hidden="true">→</span>}
             </button>
+            {shopPaused ? (
+              <p className="mt-2 text-center text-xs text-warning">
+                Ordering is paused right now.
+              </p>
+            ) : null}
           </>
         )}
       </div>

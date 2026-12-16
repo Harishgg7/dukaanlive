@@ -3,8 +3,13 @@
 import { redirect } from "next/navigation";
 
 import { createShopForOwner } from "@/lib/db";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getSellerSession } from "@/lib/supabase/server";
-import { parseShopSetupInput } from "@/lib/validation";
+import {
+  MAX_ORDER_HOURS,
+  isValidUpiId,
+  parseShopSetupInput,
+} from "@/lib/validation";
 
 import type { SetupState } from "./types";
 
@@ -66,6 +71,28 @@ export async function createShopAction(
     }
   }
 
+  const rawUpiId = formData.get("upiId");
+  const upiId = typeof rawUpiId === "string" ? rawUpiId.trim() : "";
+  if (upiId.length > 0 && !isValidUpiId(upiId)) {
+    return {
+      status: "error",
+      message: "Enter a valid UPI ID (for example meena.tiffin@okaxis) or leave it blank.",
+      fieldErrors: { upiId: "Use a valid UPI ID like name@bank." },
+    };
+  }
+
+  const rawOrderHours = formData.get("orderHours");
+  const orderHours = typeof rawOrderHours === "string" ? rawOrderHours.trim() : "";
+  if (orderHours.length > MAX_ORDER_HOURS) {
+    return {
+      status: "error",
+      message: `Keep order hours under ${MAX_ORDER_HOURS} characters.`,
+      fieldErrors: {
+        orderHours: `Use at most ${MAX_ORDER_HOURS} characters.`,
+      },
+    };
+  }
+
   let outcome: Awaited<ReturnType<typeof createShopForOwner>>;
   try {
     outcome = await createShopForOwner({
@@ -92,6 +119,23 @@ export async function createShopAction(
       status: "error",
       message: "Those shop details were not accepted. Check the values and try again.",
     };
+  }
+
+  if (outcome.status === "created" && (upiId.length > 0 || orderHours.length > 0)) {
+    try {
+      const settingsPatch: Record<string, string> = {};
+      if (upiId.length > 0) settingsPatch.upiId = upiId;
+      if (orderHours.length > 0) settingsPatch.orderHours = orderHours;
+
+      const client = createServiceClient();
+      await client.rpc("update_shop_settings", {
+        p_shop_slug: outcome.slug,
+        p_owner_user_id: session.userId,
+        p_settings: settingsPatch,
+      });
+    } catch {
+      // Gracefully backwards-compatible if the optional settings migration is not applied yet.
+    }
   }
 
   // "created" and "existing" both end at the dashboard: a repeat submit from an

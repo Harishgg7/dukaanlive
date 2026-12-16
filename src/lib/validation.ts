@@ -4,16 +4,26 @@
  */
 
 import type {
+  BatchProductDraft,
+  BatchProductDraftItem,
   CartLine,
+  CatalogUpdateInput,
+  DietaryTag,
+  FulfillmentType,
   MenuChange,
   MenuProposal,
+  NewProductInput,
   OrderRequest,
   PaymentMethod,
   PaymentStatus,
   ShopMenu,
+  ShopSettingsUpdate,
 } from "./contracts";
 
+export type { NewProductInput } from "./contracts";
+
 export const MAX_REQUEST_BYTES = 16 * 1024;
+export const MAX_CATALOG_REQUEST_BYTES = 512 * 1024;
 export const MAX_ORDER_LINES = 10;
 export const MAX_LINE_QUANTITY = 10;
 export const MAX_ORDER_QUANTITY = 20;
@@ -21,6 +31,8 @@ export const MAX_BUYER_NAME = 60;
 export const MAX_FLAT_NUMBER = 20;
 export const MAX_PROPOSAL_TEXT = 500;
 export const MAX_PROPOSAL_CHANGES = 20;
+export const MAX_CATALOG_CHANGES = 50;
+export const MAX_BATCH_DRAFT_ITEMS = 30;
 export const MIN_PRICE_PAISE = 100;
 export const MAX_PRICE_PAISE = 1_000_000;
 export const MAX_STOCK = 10_000;
@@ -31,9 +43,20 @@ export const MAX_ITEM_DESCRIPTION = 280;
 export const MAX_EMAIL = 254;
 export const MIN_PASSWORD = 8;
 export const MAX_PASSWORD = 72;
+export const MAX_UPI_ID = 321;
+export const MAX_PAUSED_REASON = 160;
+export const MAX_ORDER_HOURS = 120;
+export const MAX_CATEGORY = 40;
+export const MAX_IMAGE_URL = 2048;
+export const MAX_IMAGE_DATA_URI_BYTES = 250 * 1024;
+export const MAX_PICKUP_SLOT = 40;
+export const MAX_BUYER_NOTE = 200;
+export const MAX_TEMPLATE_NAME = 60;
 
 export const PAYMENT_METHODS: readonly PaymentMethod[] = ["upi", "cod"];
 export const PAYMENT_STATUSES: readonly PaymentStatus[] = ["unpaid", "paid"];
+export const DIETARY_TAGS: readonly DietaryTag[] = ["veg", "egg", "non_veg"];
+export const FULFILLMENT_TYPES: readonly FulfillmentType[] = ["delivery", "pickup"];
 
 export type ParseResult<T> =
   | { ok: true; value: T }
@@ -42,7 +65,40 @@ export type ParseResult<T> =
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const UPI_ID_PATTERN = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
+const IMAGE_DATA_URI_PATTERN =
+  /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+
 const MENU_CHANGE_KEYS = new Set(["itemId", "pricePaise", "stock", "soldOut"]);
+const CATALOG_CHANGE_KEYS = new Set([
+  "itemId",
+  "pricePaise",
+  "stock",
+  "soldOut",
+  "name",
+  "description",
+  "category",
+  "dietary",
+  "imageUrl",
+  "archived",
+  "position",
+]);
+const SETTINGS_UPDATE_KEYS = new Set([
+  "name",
+  "phone",
+  "upiId",
+  "isOpen",
+  "pausedReason",
+  "orderHours",
+]);
+const BATCH_DRAFT_ITEM_KEYS = new Set([
+  "name",
+  "description",
+  "pricePaise",
+  "stock",
+  "category",
+  "dietary",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -70,6 +126,42 @@ export function isShopSlug(value: unknown): value is string {
 /** E.164 phone number, e.g. +919876543210 (the schema stores this shape). */
 export function isE164Phone(value: unknown): value is string {
   return typeof value === "string" && /^\+[1-9][0-9]{7,14}$/.test(value);
+}
+
+export function isDietaryTag(value: unknown): value is DietaryTag {
+  return value === "veg" || value === "egg" || value === "non_veg";
+}
+
+export function isFulfillmentType(value: unknown): value is FulfillmentType {
+  return value === "delivery" || value === "pickup";
+}
+
+/** Validates a UPI VPA like `meena.kitchen@okicici`. */
+export function isValidUpiId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_UPI_ID && UPI_ID_PATTERN.test(value);
+}
+
+/**
+ * Validates an item image URL: empty string, safe https:// URL (<= 2048 chars),
+ * or raster data:image/*;base64 URI under 250KB. Rejects http:, javascript:, svg.
+ */
+export function isSafeImageUrl(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  if (value === "") return true;
+
+  if (value.startsWith("data:")) {
+    return (
+      value.length <= MAX_IMAGE_DATA_URI_BYTES && IMAGE_DATA_URI_PATTERN.test(value)
+    );
+  }
+
+  if (value.length > MAX_IMAGE_URL || /\s/.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Lower-cases free text into the shop-slug alphabet and caps the length. */
@@ -115,13 +207,89 @@ export function parseShopSetupInput(value: unknown): ParseResult<ShopSetupInput>
   return { ok: true, value: { name, slug, phone } };
 }
 
-/** A new catalog product, as typed on the seller dashboard. */
-export type NewProductInput = {
-  name: string;
-  description: string;
-  pricePaise: number;
-  stock: number;
-};
+/** Validates PATCH /api/seller/[shopSlug]/settings. */
+export function parseShopSettingsUpdate(
+  value: unknown,
+): ParseResult<ShopSettingsUpdate> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  for (const key of Object.keys(value)) {
+    if (!SETTINGS_UPDATE_KEYS.has(key)) {
+      return { ok: false, error: "settings_unknown_field" };
+    }
+  }
+
+  const update: ShopSettingsUpdate = {};
+  let fields = 0;
+
+  if ("name" in value) {
+    const name = trimmedString(value.name, 1, MAX_SHOP_NAME);
+    if (!name) return { ok: false, error: "name_invalid" };
+    update.name = name;
+    fields += 1;
+  }
+
+  if ("phone" in value) {
+    const phone = normalizePhone(typeof value.phone === "string" ? value.phone : "");
+    if (!isE164Phone(phone)) return { ok: false, error: "phone_invalid" };
+    update.phone = phone;
+    fields += 1;
+  }
+
+  if ("upiId" in value) {
+    if (value.upiId === null || value.upiId === "") {
+      update.upiId = null;
+    } else if (typeof value.upiId === "string") {
+      const trimmed = value.upiId.trim();
+      if (trimmed === "") {
+        update.upiId = null;
+      } else if (!isValidUpiId(trimmed)) {
+        return { ok: false, error: "upi_id_invalid" };
+      } else {
+        update.upiId = trimmed;
+      }
+    } else {
+      return { ok: false, error: "upi_id_invalid" };
+    }
+    fields += 1;
+  }
+
+  if ("isOpen" in value) {
+    if (typeof value.isOpen !== "boolean") {
+      return { ok: false, error: "is_open_invalid" };
+    }
+    update.isOpen = value.isOpen;
+    fields += 1;
+  }
+
+  if ("pausedReason" in value) {
+    if (typeof value.pausedReason !== "string") {
+      return { ok: false, error: "paused_reason_invalid" };
+    }
+    const reason = value.pausedReason.trim();
+    if (reason.length > MAX_PAUSED_REASON) {
+      return { ok: false, error: "paused_reason_invalid" };
+    }
+    update.pausedReason = reason;
+    fields += 1;
+  }
+
+  if ("orderHours" in value) {
+    if (typeof value.orderHours !== "string") {
+      return { ok: false, error: "order_hours_invalid" };
+    }
+    const hours = value.orderHours.trim();
+    if (hours.length > MAX_ORDER_HOURS) {
+      return { ok: false, error: "order_hours_invalid" };
+    }
+    update.orderHours = hours;
+    fields += 1;
+  }
+
+  if (fields === 0) return { ok: false, error: "settings_empty" };
+
+  return { ok: true, value: update };
+}
 
 /** Validates POST /api/seller/[shopSlug]/items. */
 export function parseNewProductInput(value: unknown): ParseResult<NewProductInput> {
@@ -149,10 +317,43 @@ export function parseNewProductInput(value: unknown): ParseResult<NewProductInpu
     return { ok: false, error: "stock_invalid" };
   }
 
-  return {
-    ok: true,
-    value: { name, description, pricePaise: value.pricePaise, stock: value.stock },
+  const result: NewProductInput = {
+    name,
+    description,
+    pricePaise: value.pricePaise,
+    stock: value.stock,
   };
+
+  if (value.category !== undefined && value.category !== null) {
+    if (typeof value.category !== "string") {
+      return { ok: false, error: "category_invalid" };
+    }
+    const category = value.category.trim();
+    if (category.length > MAX_CATEGORY) {
+      return { ok: false, error: "category_invalid" };
+    }
+    result.category = category;
+  }
+
+  if (value.dietary !== undefined && value.dietary !== null) {
+    if (!isDietaryTag(value.dietary)) {
+      return { ok: false, error: "dietary_invalid" };
+    }
+    result.dietary = value.dietary;
+  }
+
+  if (value.imageUrl !== undefined && value.imageUrl !== null) {
+    if (typeof value.imageUrl !== "string") {
+      return { ok: false, error: "image_url_invalid" };
+    }
+    const imageUrl = value.imageUrl.trim();
+    if (!isSafeImageUrl(imageUrl)) {
+      return { ok: false, error: "image_url_invalid" };
+    }
+    result.imageUrl = imageUrl;
+  }
+
+  return { ok: true, value: result };
 }
 
 /** A one-product detail draft. `null` means the note did not say, never a guess. */
@@ -203,6 +404,101 @@ export function parseProductDraft(value: unknown): ParseResult<ProductDraft> {
   return { ok: true, value: { name, pricePaise, stock } };
 }
 
+/**
+ * Strict validator for batch AI / menu-photo product extraction.
+ * Accepts either a raw array of items or `{ items: [...] }` (from JSON-object
+ * LLM responses) and returns a validated `BatchProductDraft` array.
+ */
+export function parseBatchProductDraft(
+  value: unknown,
+): ParseResult<BatchProductDraft> {
+  let rawList: unknown;
+  if (Array.isArray(value)) {
+    rawList = value;
+  } else if (isRecord(value)) {
+    const keys = Object.keys(value);
+    if (keys.length !== 1 || !("items" in value) || !Array.isArray(value.items)) {
+      return { ok: false, error: "batch_draft_invalid" };
+    }
+    rawList = value.items;
+  } else {
+    return { ok: false, error: "batch_draft_invalid" };
+  }
+
+  if (
+    !Array.isArray(rawList) ||
+    rawList.length < 1 ||
+    rawList.length > MAX_BATCH_DRAFT_ITEMS
+  ) {
+    return { ok: false, error: "batch_draft_invalid" };
+  }
+
+  const items: BatchProductDraftItem[] = [];
+  for (const rawItem of rawList) {
+    if (!isRecord(rawItem)) return { ok: false, error: "batch_draft_invalid" };
+
+    for (const key of Object.keys(rawItem)) {
+      if (!BATCH_DRAFT_ITEM_KEYS.has(key)) {
+        return { ok: false, error: "batch_draft_unknown_field" };
+      }
+    }
+
+    const name = trimmedString(rawItem.name, 1, MAX_ITEM_NAME);
+    if (!name) return { ok: false, error: "batch_draft_name_invalid" };
+
+    if (!isIntInRange(rawItem.pricePaise, MIN_PRICE_PAISE, MAX_PRICE_PAISE)) {
+      return { ok: false, error: "batch_draft_price_invalid" };
+    }
+
+    if (!isIntInRange(rawItem.stock, 0, MAX_STOCK)) {
+      return { ok: false, error: "batch_draft_stock_invalid" };
+    }
+
+    const draftItem: BatchProductDraftItem = {
+      name,
+      pricePaise: rawItem.pricePaise,
+      stock: rawItem.stock,
+    };
+
+    if (rawItem.description !== undefined && rawItem.description !== null) {
+      if (typeof rawItem.description !== "string") {
+        return { ok: false, error: "batch_draft_description_invalid" };
+      }
+      const description = rawItem.description.trim();
+      if (description.length > MAX_ITEM_DESCRIPTION) {
+        return { ok: false, error: "batch_draft_description_invalid" };
+      }
+      if (description.length > 0) {
+        draftItem.description = description;
+      }
+    }
+
+    if (rawItem.category !== undefined && rawItem.category !== null) {
+      if (typeof rawItem.category !== "string") {
+        return { ok: false, error: "batch_draft_category_invalid" };
+      }
+      const category = rawItem.category.trim();
+      if (category.length > MAX_CATEGORY) {
+        return { ok: false, error: "batch_draft_category_invalid" };
+      }
+      if (category.length > 0) {
+        draftItem.category = category;
+      }
+    }
+
+    if (rawItem.dietary !== undefined && rawItem.dietary !== null) {
+      if (!isDietaryTag(rawItem.dietary)) {
+        return { ok: false, error: "batch_draft_dietary_invalid" };
+      }
+      draftItem.dietary = rawItem.dietary;
+    }
+
+    items.push(draftItem);
+  }
+
+  return { ok: true, value: items };
+}
+
 /** Email shape check used by the sign-up form. Deliberately simple and local. */
 export function isEmailAddress(value: unknown): value is string {
   if (typeof value !== "string") return false;
@@ -247,7 +543,25 @@ export function parseOrderRequest(value: unknown): ParseResult<OrderRequest> {
   const buyerName = trimmedString(value.buyerName, 1, MAX_BUYER_NAME);
   if (!buyerName) return { ok: false, error: "buyer_name_invalid" };
 
-  const flatNumber = trimmedString(value.flatNumber, 1, MAX_FLAT_NUMBER);
+  let fulfillmentType: FulfillmentType | undefined;
+  if (value.fulfillmentType !== undefined && value.fulfillmentType !== null) {
+    if (!isFulfillmentType(value.fulfillmentType)) {
+      return { ok: false, error: "fulfillment_type_invalid" };
+    }
+    fulfillmentType = value.fulfillmentType;
+  }
+
+  let flatNumber: string | null = null;
+  if (
+    fulfillmentType === "pickup" &&
+    (value.flatNumber === undefined ||
+      value.flatNumber === null ||
+      (typeof value.flatNumber === "string" && value.flatNumber.trim() === ""))
+  ) {
+    flatNumber = "Pickup";
+  } else {
+    flatNumber = trimmedString(value.flatNumber, 1, MAX_FLAT_NUMBER);
+  }
   if (!flatNumber) return { ok: false, error: "flat_number_invalid" };
 
   const paymentMethod = value.paymentMethod;
@@ -255,10 +569,58 @@ export function parseOrderRequest(value: unknown): ParseResult<OrderRequest> {
     return { ok: false, error: "payment_method_invalid" };
   }
 
-  return {
-    ok: true,
-    value: { idempotencyKey, items, buyerName, flatNumber, paymentMethod },
+  const result: OrderRequest = {
+    idempotencyKey,
+    items,
+    buyerName,
+    flatNumber,
+    paymentMethod,
   };
+
+  if (fulfillmentType !== undefined) {
+    result.fulfillmentType = fulfillmentType;
+  }
+
+  if (value.pickupSlot !== undefined && value.pickupSlot !== null) {
+    if (typeof value.pickupSlot !== "string") {
+      return { ok: false, error: "pickup_slot_invalid" };
+    }
+    const pickupSlot = value.pickupSlot.trim();
+    if (pickupSlot.length > MAX_PICKUP_SLOT) {
+      return { ok: false, error: "pickup_slot_invalid" };
+    }
+    if (pickupSlot.length > 0) {
+      result.pickupSlot = pickupSlot;
+    }
+  }
+
+  if (value.buyerNote !== undefined && value.buyerNote !== null) {
+    if (typeof value.buyerNote !== "string") {
+      return { ok: false, error: "buyer_note_invalid" };
+    }
+    const buyerNote = value.buyerNote.trim();
+    if (buyerNote.length > MAX_BUYER_NOTE) {
+      return { ok: false, error: "buyer_note_invalid" };
+    }
+    if (buyerNote.length > 0) {
+      result.buyerNote = buyerNote;
+    }
+  }
+
+  if (value.buyerPhone !== undefined && value.buyerPhone !== null) {
+    if (typeof value.buyerPhone !== "string") {
+      return { ok: false, error: "buyer_phone_invalid" };
+    }
+    const buyerPhone = normalizePhone(value.buyerPhone);
+    if (buyerPhone.length > 0) {
+      if (!isE164Phone(buyerPhone)) {
+        return { ok: false, error: "buyer_phone_invalid" };
+      }
+      result.buyerPhone = buyerPhone;
+    }
+  }
+
+  return { ok: true, value: result };
 }
 
 /** Validates `{ text: string }` for the proposals endpoint. */
@@ -267,6 +629,14 @@ export function parseProposalText(value: unknown): ParseResult<{ text: string }>
   const text = trimmedString(value.text, 1, MAX_PROPOSAL_TEXT);
   if (!text) return { ok: false, error: "text_invalid" };
   return { ok: true, value: { text } };
+}
+
+/** Validates `{ name: string }` for saving a daily menu template. */
+export function parseMenuTemplateInput(value: unknown): ParseResult<{ name: string }> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+  const name = trimmedString(value.name, 1, MAX_TEMPLATE_NAME);
+  if (!name) return { ok: false, error: "template_name_invalid" };
+  return { ok: true, value: { name } };
 }
 
 function parseMenuChange(value: unknown): ParseResult<MenuChange> {
@@ -310,6 +680,22 @@ function parseMenuChange(value: unknown): ParseResult<MenuChange> {
   return { ok: true, value: change };
 }
 
+function parseReorderIds(value: unknown): ParseResult<string[]> {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_CATALOG_CHANGES) {
+    return { ok: false, error: "reorder_ids_invalid" };
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!isShopSlug(entry) || seen.has(entry)) {
+      return { ok: false, error: "reorder_ids_invalid" };
+    }
+    seen.add(entry);
+    ids.push(entry);
+  }
+  return { ok: true, value: ids };
+}
+
 /** Strict shape/bounds check for a MenuProposal. */
 export function parseMenuProposal(value: unknown): ParseResult<MenuProposal> {
   if (!isRecord(value)) return { ok: false, error: "proposal_invalid" };
@@ -319,11 +705,40 @@ export function parseMenuProposal(value: unknown): ParseResult<MenuProposal> {
     return { ok: false, error: "revision_invalid" };
   }
 
+  const hasNewItems = "newItems" in value && value.newItems !== undefined;
+  const hasReorderIds = "reorderIds" in value && value.reorderIds !== undefined;
+
+  let newItems: NewProductInput[] | undefined;
+  if (hasNewItems) {
+    if (
+      !Array.isArray(value.newItems) ||
+      value.newItems.length > MAX_BATCH_DRAFT_ITEMS
+    ) {
+      return { ok: false, error: "new_items_invalid" };
+    }
+    newItems = [];
+    for (const rawItem of value.newItems) {
+      const parsedItem = parseNewProductInput(rawItem);
+      if (!parsedItem.ok) return parsedItem;
+      newItems.push(parsedItem.value);
+    }
+  }
+
+  let reorderIds: string[] | undefined;
+  if (hasReorderIds) {
+    const parsedReorder = parseReorderIds(value.reorderIds);
+    if (!parsedReorder.ok) return parsedReorder;
+    reorderIds = parsedReorder.value;
+  }
+
   const rawChanges = value.changes;
+  if (!Array.isArray(rawChanges) || rawChanges.length > MAX_PROPOSAL_CHANGES) {
+    return { ok: false, error: "changes_invalid" };
+  }
   if (
-    !Array.isArray(rawChanges) ||
-    rawChanges.length < 1 ||
-    rawChanges.length > MAX_PROPOSAL_CHANGES
+    rawChanges.length === 0 &&
+    (!newItems || newItems.length === 0) &&
+    (!reorderIds || reorderIds.length === 0)
   ) {
     return { ok: false, error: "changes_invalid" };
   }
@@ -339,7 +754,151 @@ export function parseMenuProposal(value: unknown): ParseResult<MenuProposal> {
     changes.push(parsed.value);
   }
 
-  return { ok: true, value: { revision, changes } };
+  const proposal: MenuProposal = { revision, changes };
+  if (newItems && newItems.length > 0) proposal.newItems = newItems;
+  if (reorderIds && reorderIds.length > 0) proposal.reorderIds = reorderIds;
+
+  return { ok: true, value: proposal };
+}
+
+function parseCatalogChange(value: unknown): ParseResult<MenuChange> {
+  if (!isRecord(value)) return { ok: false, error: "change_invalid" };
+
+  for (const key of Object.keys(value)) {
+    if (!CATALOG_CHANGE_KEYS.has(key)) return { ok: false, error: "change_unknown_field" };
+  }
+
+  const itemId = value.itemId;
+  if (!isShopSlug(itemId)) return { ok: false, error: "change_item_invalid" };
+
+  const change: MenuChange = { itemId };
+  let fields = 0;
+
+  if ("name" in value) {
+    const name = trimmedString(value.name, 1, MAX_ITEM_NAME);
+    if (!name) return { ok: false, error: "name_invalid" };
+    change.name = name;
+    fields += 1;
+  }
+  if ("description" in value) {
+    if (typeof value.description !== "string") {
+      return { ok: false, error: "description_invalid" };
+    }
+    const description = value.description.trim();
+    if (description.length > MAX_ITEM_DESCRIPTION) {
+      return { ok: false, error: "description_invalid" };
+    }
+    change.description = description;
+    fields += 1;
+  }
+  if ("pricePaise" in value) {
+    if (!isIntInRange(value.pricePaise, MIN_PRICE_PAISE, MAX_PRICE_PAISE)) {
+      return { ok: false, error: "change_price_invalid" };
+    }
+    change.pricePaise = value.pricePaise;
+    fields += 1;
+  }
+  if ("stock" in value) {
+    if (!isIntInRange(value.stock, 0, MAX_STOCK)) {
+      return { ok: false, error: "change_stock_invalid" };
+    }
+    change.stock = value.stock;
+    fields += 1;
+  }
+  if ("soldOut" in value) {
+    if (typeof value.soldOut !== "boolean") {
+      return { ok: false, error: "change_sold_out_invalid" };
+    }
+    change.soldOut = value.soldOut;
+    fields += 1;
+  }
+  if ("category" in value) {
+    if (typeof value.category !== "string") {
+      return { ok: false, error: "category_invalid" };
+    }
+    const category = value.category.trim();
+    if (category.length > MAX_CATEGORY) {
+      return { ok: false, error: "category_invalid" };
+    }
+    change.category = category;
+    fields += 1;
+  }
+  if ("dietary" in value) {
+    if (!isDietaryTag(value.dietary)) {
+      return { ok: false, error: "dietary_invalid" };
+    }
+    change.dietary = value.dietary;
+    fields += 1;
+  }
+  if ("imageUrl" in value) {
+    if (typeof value.imageUrl !== "string") {
+      return { ok: false, error: "image_url_invalid" };
+    }
+    const imageUrl = value.imageUrl.trim();
+    if (!isSafeImageUrl(imageUrl)) {
+      return { ok: false, error: "image_url_invalid" };
+    }
+    change.imageUrl = imageUrl;
+    fields += 1;
+  }
+  if ("archived" in value) {
+    if (typeof value.archived !== "boolean") {
+      return { ok: false, error: "archived_invalid" };
+    }
+    change.archived = value.archived;
+    fields += 1;
+  }
+  if ("position" in value) {
+    if (!isIntInRange(value.position, 0, MAX_STOCK)) {
+      return { ok: false, error: "position_invalid" };
+    }
+    change.position = value.position;
+    fields += 1;
+  }
+
+  if (fields === 0) return { ok: false, error: "change_empty" };
+  return { ok: true, value: change };
+}
+
+/** Validates full catalog edits (rename, description, category, dietary, image, reorder, archive). */
+export function parseCatalogUpdate(value: unknown): ParseResult<CatalogUpdateInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  const revision = value.revision;
+  if (!isIntInRange(revision, 1, Number.MAX_SAFE_INTEGER)) {
+    return { ok: false, error: "revision_invalid" };
+  }
+
+  const rawChanges = value.changes ?? [];
+  if (!Array.isArray(rawChanges) || rawChanges.length > MAX_CATALOG_CHANGES) {
+    return { ok: false, error: "changes_invalid" };
+  }
+
+  let reorderIds: string[] | undefined;
+  if (value.reorderIds !== undefined && value.reorderIds !== null) {
+    const parsedReorder = parseReorderIds(value.reorderIds);
+    if (!parsedReorder.ok) return parsedReorder;
+    reorderIds = parsedReorder.value;
+  }
+
+  if (rawChanges.length === 0 && (!reorderIds || reorderIds.length === 0)) {
+    return { ok: false, error: "changes_invalid" };
+  }
+
+  const changes: MenuChange[] = [];
+  const seen = new Set<string>();
+  for (const rawChange of rawChanges) {
+    const parsed = parseCatalogChange(rawChange);
+    if (!parsed.ok) return parsed;
+    if (seen.has(parsed.value.itemId)) return { ok: false, error: "change_duplicate_item" };
+    seen.add(parsed.value.itemId);
+    changes.push(parsed.value);
+  }
+
+  return {
+    ok: true,
+    value: reorderIds ? { revision, changes, reorderIds } : { revision, changes },
+  };
 }
 
 /**
@@ -356,6 +915,11 @@ export function validateProposalAgainstMenu(
   const knownIds = new Set(menu.items.map((item) => item.id));
   for (const change of proposal.changes) {
     if (!knownIds.has(change.itemId)) return { ok: false, error: "unknown_item" };
+  }
+  if (proposal.reorderIds) {
+    for (const id of proposal.reorderIds) {
+      if (!knownIds.has(id)) return { ok: false, error: "unknown_item" };
+    }
   }
   return { ok: true, value: proposal };
 }
@@ -390,11 +954,24 @@ export function parseSellerOrderPatch(value: unknown): ParseResult<SellerOrderPa
  * sorted so a different line order is still the same request.
  */
 export function canonicalOrderRequestJson(request: OrderRequest): string {
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     idempotencyKey: request.idempotencyKey,
     items: [...request.items].sort((a, b) => a.itemId.localeCompare(b.itemId)),
     buyerName: request.buyerName,
     flatNumber: request.flatNumber,
     paymentMethod: request.paymentMethod,
-  });
+  };
+  if (request.fulfillmentType !== undefined) {
+    payload.fulfillmentType = request.fulfillmentType;
+  }
+  if (request.pickupSlot !== undefined) {
+    payload.pickupSlot = request.pickupSlot;
+  }
+  if (request.buyerNote !== undefined) {
+    payload.buyerNote = request.buyerNote;
+  }
+  if (request.buyerPhone !== undefined) {
+    payload.buyerPhone = request.buyerPhone;
+  }
+  return JSON.stringify(payload);
 }

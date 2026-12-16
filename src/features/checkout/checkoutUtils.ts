@@ -1,5 +1,6 @@
 import type {
   CartLine,
+  FulfillmentType,
   OrderLine,
   OrderReceipt,
   OrderRequest,
@@ -7,13 +8,18 @@ import type {
   ShopItem,
 } from "@/lib/contracts";
 import {
+  isE164Phone,
+  isFulfillmentType,
   isShopSlug,
   isUuid,
   MAX_BUYER_NAME,
+  MAX_BUYER_NOTE,
   MAX_FLAT_NUMBER,
   MAX_LINE_QUANTITY,
   MAX_ORDER_LINES,
   MAX_ORDER_QUANTITY,
+  MAX_PICKUP_SLOT,
+  normalizePhone,
   parseOrderRequest,
 } from "@/lib/validation";
 
@@ -23,6 +29,22 @@ import type {
   CheckoutFieldErrors,
   CheckoutSubmissionError,
 } from "./checkoutTypes";
+
+/**
+ * Normalizes optional buyer phone input: converts 10-digit Indian mobiles
+ * (or 0/91-prefixed 10-digit numbers) to E.164 `+91...`, leaving existing
+ * E.164 values intact and empty strings empty.
+ */
+export function normalizeBuyerPhoneInput(raw: string): string {
+  const stripped = normalizePhone(raw);
+  if (stripped.length === 0) return "";
+  if (/^[6-9]\d{9}$/.test(stripped)) return `+91${stripped}`;
+  const zeroPrefixed = /^0([6-9]\d{9})$/.exec(stripped);
+  if (zeroPrefixed) return `+91${zeroPrefixed[1]}`;
+  const codePrefixed = /^91([6-9]\d{9})$/.exec(stripped);
+  if (codePrefixed) return `+91${codePrefixed[1]}`;
+  return stripped;
+}
 
 /**
  * Generates an RFC 4122 v4 UUID compatible with `isUuid` in `@/lib/validation`.
@@ -66,18 +88,31 @@ export function buildOrderSignature(input: {
   buyerName: string;
   flatNumber: string;
   paymentMethod: PaymentMethod | null;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
 }): string {
   const sortedItems = [...input.items]
     .map((line) => ({ itemId: line.itemId, quantity: line.quantity }))
     .sort((a, b) => a.itemId.localeCompare(b.itemId));
 
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     shopSlug: input.shopSlug,
     items: sortedItems,
     buyerName: input.buyerName.trim(),
     flatNumber: input.flatNumber.trim(),
     paymentMethod: input.paymentMethod,
-  });
+  };
+  if (input.fulfillmentType) payload.fulfillmentType = input.fulfillmentType;
+  const slot = input.pickupSlot?.trim();
+  if (slot) payload.pickupSlot = slot;
+  const note = input.buyerNote?.trim();
+  if (note) payload.buyerNote = note;
+  const phone = normalizeBuyerPhoneInput(input.buyerPhone ?? "");
+  if (phone) payload.buyerPhone = phone;
+
+  return JSON.stringify(payload);
 }
 
 /**
@@ -151,6 +186,7 @@ export function buildCartSummary(
       itemId: menuItem.id,
       name: menuItem.name,
       description: menuItem.description,
+      ...(menuItem.imageUrl ? { imageUrl: menuItem.imageUrl } : {}),
       quantity,
       unitPricePaise,
       lineTotalPaise,
@@ -198,11 +234,18 @@ export function validateCheckoutFields(input: {
   flatNumber: string;
   paymentMethod: PaymentMethod | null;
   summary: CartSummary;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
+  isOpen?: boolean;
 }): { valid: boolean; errors: CheckoutFieldErrors } {
   const errors: CheckoutFieldErrors = {};
 
   if (!isShopSlug(input.shopSlug)) {
     errors.cart = "This shop link looks invalid. Please return to the storefront and try again.";
+  } else if (input.isOpen === false) {
+    errors.cart = "This shop is currently paused and not accepting new orders.";
   } else if (input.summary.cartBlockingReason) {
     errors.cart = input.summary.cartBlockingReason;
   }
@@ -215,10 +258,36 @@ export function validateCheckoutFields(input: {
   }
 
   const trimmedFlat = input.flatNumber.trim();
-  if (trimmedFlat.length === 0) {
-    errors.flatNumber = "Please enter your flat or door number for delivery.";
+  if (input.fulfillmentType !== "pickup") {
+    if (trimmedFlat.length === 0) {
+      errors.flatNumber = "Please enter your flat or door number for delivery.";
+    } else if (trimmedFlat.length > MAX_FLAT_NUMBER) {
+      errors.flatNumber = `Flat number must be ${MAX_FLAT_NUMBER} characters or fewer.`;
+    }
   } else if (trimmedFlat.length > MAX_FLAT_NUMBER) {
     errors.flatNumber = `Flat number must be ${MAX_FLAT_NUMBER} characters or fewer.`;
+  }
+
+  if (input.fulfillmentType === "pickup" && input.pickupSlot !== undefined) {
+    const trimmedSlot = input.pickupSlot.trim();
+    if (trimmedSlot.length > MAX_PICKUP_SLOT) {
+      errors.pickupSlot = `Pickup slot must be ${MAX_PICKUP_SLOT} characters or fewer.`;
+    }
+  }
+
+  if (input.buyerNote !== undefined) {
+    const trimmedNote = input.buyerNote.trim();
+    if (trimmedNote.length > MAX_BUYER_NOTE) {
+      errors.buyerNote = `Order note must be ${MAX_BUYER_NOTE} characters or fewer.`;
+    }
+  }
+
+  if (input.buyerPhone !== undefined) {
+    const normalizedPhone = normalizeBuyerPhoneInput(input.buyerPhone);
+    if (normalizedPhone.length > 0 && !isE164Phone(normalizedPhone)) {
+      errors.buyerPhone =
+        "Enter a 10-digit Indian mobile or E.164 number (e.g. +919876543210), or leave blank.";
+    }
   }
 
   if (input.paymentMethod !== "upi" && input.paymentMethod !== "cod") {
@@ -241,18 +310,45 @@ export function buildValidatedOrderRequest(input: {
   buyerName: string;
   flatNumber: string;
   paymentMethod: PaymentMethod;
+  fulfillmentType?: FulfillmentType;
+  pickupSlot?: string;
+  buyerNote?: string;
+  buyerPhone?: string;
 }): { ok: true; value: OrderRequest } | { ok: false; error: string } {
   if (!isUuid(input.idempotencyKey)) {
     return { ok: false, error: "idempotency_key_invalid" };
   }
 
-  return parseOrderRequest({
+  const effectiveFlat =
+    input.fulfillmentType === "pickup" && input.flatNumber.trim() === ""
+      ? "Pickup"
+      : input.flatNumber;
+
+  const payload: Record<string, unknown> = {
     idempotencyKey: input.idempotencyKey,
     items: input.items,
     buyerName: input.buyerName,
-    flatNumber: input.flatNumber,
+    flatNumber: effectiveFlat,
     paymentMethod: input.paymentMethod,
-  });
+  };
+
+  if (input.fulfillmentType !== undefined) {
+    payload.fulfillmentType = input.fulfillmentType;
+  }
+  if (input.pickupSlot !== undefined && input.pickupSlot.trim().length > 0) {
+    payload.pickupSlot = input.pickupSlot;
+  }
+  if (input.buyerNote !== undefined && input.buyerNote.trim().length > 0) {
+    payload.buyerNote = input.buyerNote;
+  }
+  if (input.buyerPhone !== undefined) {
+    const normalizedPhone = normalizeBuyerPhoneInput(input.buyerPhone);
+    if (normalizedPhone.length > 0) {
+      payload.buyerPhone = normalizedPhone;
+    }
+  }
+
+  return parseOrderRequest(payload);
 }
 
 export function extractApiErrorCode(payload: unknown): string {
@@ -271,7 +367,32 @@ export function mapCheckoutApiError(
   status: number,
   code: string,
 ): CheckoutSubmissionError {
+  if (status === 429 || code === "rate_limited") {
+    return {
+      title: "Too many attempts right now",
+      message:
+        "You've submitted several order requests in a short window. Your basket and details are safe—please wait a few seconds and try again.",
+      status,
+      code,
+      canRetry: true,
+      suggestBackToMenu: false,
+      shouldRotateKey: false,
+    };
+  }
+
   if (status === 409) {
+    if (code === "shop_closed" || code === "shop_paused") {
+      return {
+        title: "Shop is currently paused",
+        message:
+          "This shop paused new orders just now. Your basket and details are preserved—return to the menu to check when they reopen.",
+        status,
+        code,
+        canRetry: false,
+        suggestBackToMenu: true,
+        shouldRotateKey: false,
+      };
+    }
     if (code === "insufficient_stock") {
       return {
         title: "Stock just ran low",
@@ -338,6 +459,11 @@ export function mapCheckoutApiError(
     const detailMap: Record<string, string> = {
       buyer_name_invalid: "Please check your name (1–60 characters) and try again.",
       flat_number_invalid: "Please check your flat number (1–20 characters) and try again.",
+      fulfillment_type_invalid: "Please choose Flat delivery or Self-pickup.",
+      pickup_slot_invalid: "Please keep your pickup time slot under 40 characters.",
+      buyer_note_invalid: "Please keep your order note under 200 characters.",
+      buyer_phone_invalid:
+        "Please enter a valid 10-digit Indian mobile or E.164 phone number, or leave it blank.",
       payment_method_invalid: "Please select GPay / UPI or Cash on Delivery.",
       items_invalid: "Your basket items could not be verified. Return to the menu and try again.",
       quantity_invalid: "Item quantities exceed the per-order limit. Please adjust your basket.",
@@ -442,12 +568,36 @@ export function parseOrderReceipt(payload: unknown): OrderReceipt | null {
     return null;
   }
 
-  return {
+  const receipt: OrderReceipt = {
     orderId: record.orderId,
     totalPaise: record.totalPaise,
     lines,
     whatsappUrl: record.whatsappUrl,
   };
+
+  if (
+    typeof record.upiUri === "string" &&
+    record.upiUri.trim().startsWith("upi://")
+  ) {
+    receipt.upiUri = record.upiUri.trim();
+  }
+  if (typeof record.upiId === "string" && record.upiId.trim().length > 0) {
+    receipt.upiId = record.upiId.trim();
+  }
+  if (isFulfillmentType(record.fulfillmentType)) {
+    receipt.fulfillmentType = record.fulfillmentType;
+  }
+  if (
+    typeof record.pickupSlot === "string" &&
+    record.pickupSlot.trim().length > 0
+  ) {
+    receipt.pickupSlot = record.pickupSlot.trim();
+  }
+  if (typeof record.buyerNote === "string" && record.buyerNote.trim().length > 0) {
+    receipt.buyerNote = record.buyerNote.trim();
+  }
+
+  return receipt;
 }
 
 export function formatShortOrderId(orderId: string): string {
