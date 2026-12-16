@@ -693,3 +693,68 @@ export async function deleteMenuTemplateApi(
     };
   }
 }
+
+export type SellerOrdersResult =
+  | { kind: "ok"; orders: SellerOrder[] }
+  | { kind: "unauthenticated" }
+  | { kind: "no_shop" }
+  | { kind: "aborted" }
+  | { kind: "error"; message: string };
+
+/**
+ * GET /api/seller/orders -> { orders }
+ *
+ * Orders only. The Orders tab uses this for its manual refresh and for
+ * background polling, so neither path can touch the menu or unsaved drafts.
+ * `signal` lets the caller cancel an in-flight request on tab switch or
+ * unmount; an aborted request reports `kind: "aborted"` instead of an error.
+ */
+export async function fetchSellerOrders(
+  signal?: AbortSignal,
+): Promise<SellerOrdersResult> {
+  try {
+    const response = await fetch("/api/seller/orders", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+
+    if (response.status === 401) return { kind: "unauthenticated" };
+
+    const { isJson, data } = await readJsonSafe(response);
+    const code = extractErrorCode(data);
+
+    if (response.status === 404 && isJson && code === "no_shop") {
+      return { kind: "no_shop" };
+    }
+
+    if (!response.ok) {
+      return {
+        kind: "error",
+        message: friendlySellerError(code, response.status),
+      };
+    }
+
+    const record =
+      typeof data === "object" && data !== null
+        ? (data as Record<string, unknown>)
+        : null;
+    const orders = record && Array.isArray(record.orders) ? record.orders : null;
+
+    if (!orders || !orders.every(isSellerOrder)) {
+      return {
+        kind: "error",
+        message: "Received an unexpected orders payload from the server.",
+      };
+    }
+
+    return { kind: "ok", orders };
+  } catch {
+    if (signal?.aborted) return { kind: "aborted" };
+    return {
+      kind: "error",
+      message: "Could not refresh orders. Check your connection and retry.",
+    };
+  }
+}

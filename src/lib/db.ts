@@ -8,6 +8,7 @@ import type {
   MenuTemplate,
   MenuTemplateItem,
   OrderLine,
+  OrderStatusSnapshot,
   PaymentMethod,
   PaymentStatus,
   SellerOrder,
@@ -17,7 +18,9 @@ import type {
   ShopSettings,
   ShopSettingsUpdate,
 } from "@/lib/contracts";
+import { parseOrderStatusSnapshot } from "@/lib/orderStatus";
 import { createServiceClient } from "@/lib/supabase/service";
+import { isUuid } from "@/lib/validation";
 
 /**
  * Server-only database access through the service client.
@@ -63,6 +66,8 @@ const ORDER_COLUMNS =
 const LINE_COLUMNS = "order_id,item_id,name,quantity,unit_price_paise";
 const TEMPLATE_COLUMNS = "id,name,items_snapshot,created_at";
 const SELLER_ORDER_LIMIT = 50;
+
+type ServiceClient = ReturnType<typeof createServiceClient>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -426,6 +431,27 @@ export async function getSellerShop(userId: string): Promise<SellerShop | null> 
   const menu = parseMenuJson(menuResult.data, "invalid_menu_result");
   const settings = parseShopSettingsJson(settingsResult.data, "invalid_settings_result");
   const orders = (ordersResult.data ?? []) as OrderRow[];
+  const linesByOrder = await fetchOrderLinesByOrderId(client, orders);
+
+  return {
+    menu,
+    orders: orders.map((order) =>
+      toSellerOrder(
+        order,
+        (linesByOrder.get(order.id) ?? []).sort((a, b) =>
+          a.item_id.localeCompare(b.item_id),
+        ),
+      ),
+    ),
+    settings,
+    templates,
+  };
+}
+
+async function fetchOrderLinesByOrderId(
+  client: ServiceClient,
+  orders: OrderRow[],
+): Promise<Map<string, LineRow[]>> {
   const linesByOrder = new Map<string, LineRow[]>();
 
   if (orders.length > 0) {
@@ -448,19 +474,58 @@ export async function getSellerShop(userId: string): Promise<SellerShop | null> 
     }
   }
 
-  return {
-    menu,
-    orders: orders.map((order) =>
-      toSellerOrder(
-        order,
-        (linesByOrder.get(order.id) ?? []).sort((a, b) =>
-          a.item_id.localeCompare(b.item_id),
-        ),
+  return linesByOrder;
+}
+
+/** Recent orders for one shop, newest first. Never spans shops. */
+async function readSellerOrders(
+  client: ServiceClient,
+  shopId: string,
+): Promise<SellerOrder[]> {
+  const { data: orderData, error: orderError } = await client
+    .from("orders")
+    .select(ORDER_COLUMNS)
+    .eq("shop_id", shopId)
+    .order("created_at", { ascending: false })
+    .limit(SELLER_ORDER_LIMIT);
+  if (orderError) throw orderError;
+
+  const orders = (orderData ?? []) as OrderRow[];
+  const linesByOrder = await fetchOrderLinesByOrderId(client, orders);
+
+  return orders.map((order) =>
+    toSellerOrder(
+      order,
+      (linesByOrder.get(order.id) ?? []).sort((a, b) =>
+        a.item_id.localeCompare(b.item_id),
       ),
     ),
-    settings,
-    templates,
-  };
+  );
+}
+
+/**
+ * Orders for the first shop owned by the signed-in seller, or null when the
+ * account has no shop yet.
+ *
+ * This is the only read the Orders tab polling uses, so a background refresh
+ * can never touch the menu or an unsaved draft.
+ */
+export async function getSellerOrders(
+  userId: string,
+): Promise<SellerOrder[] | null> {
+  const client = createServiceClient();
+
+  const { data: shopData, error: shopError } = await client
+    .from("shops")
+    .select("id")
+    .eq("owner_user_id", userId)
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (shopError) throw shopError;
+  if (!shopData) return null;
+
+  return readSellerOrders(client, (shopData as { id: string }).id);
 }
 
 /** Slug of the first shop owned by the signed-in seller, or null. */
@@ -572,6 +637,8 @@ export type CheckoutOutcome =
       fulfillmentType?: FulfillmentType;
       pickupSlot?: string;
       buyerNote?: string;
+      /** Server-generated capability for the buyer's private status link. */
+      statusCapability: string;
       replayed: boolean;
     }
   | { status: "not_found" }
@@ -646,6 +713,7 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
     !isRecord(order) ||
     typeof order.orderId !== "string" ||
     typeof order.totalPaise !== "number" ||
+    !isUuid(order.statusCapability) ||
     typeof data.shopName !== "string" ||
     typeof data.shopPhone !== "string"
   ) {
@@ -670,6 +738,7 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
     shopName: data.shopName,
     shopPhone: data.shopPhone,
     shopUpiId,
+    statusCapability: order.statusCapability,
     replayed: data.replayed === true,
   };
 
@@ -684,6 +753,31 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
   }
 
   return outcome;
+}
+
+/**
+ * Buyer-facing status for one capability, or null when the capability matches
+ * no order.
+ *
+ * The capability is the only accepted key: there is no lookup by order id, by
+ * short id or by slug. The RPC is service-role only and returns no buyer
+ * details.
+ */
+export async function getOrderStatusByCapability(
+  capability: string,
+): Promise<OrderStatusSnapshot | null> {
+  if (!isUuid(capability)) return null;
+
+  const client = createServiceClient();
+  const { data, error } = await client.rpc("order_status_by_capability", {
+    p_capability: capability,
+  });
+  if (error) throw error;
+  if (data === null || data === undefined) return null;
+
+  const snapshot = parseOrderStatusSnapshot(data);
+  if (!snapshot) throw new Error("invalid_order_status_result");
+  return snapshot;
 }
 
 export type OrderActionOutcome =

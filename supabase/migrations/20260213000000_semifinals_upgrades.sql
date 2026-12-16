@@ -213,6 +213,7 @@ as $$
     jsonb_build_object(
       'orderId', o.id,
       'totalPaise', o.total_paise,
+      'statusCapability', o.status_capability,
       'lines', coalesce((
         select jsonb_agg(
           jsonb_build_object(

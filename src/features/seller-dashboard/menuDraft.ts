@@ -216,6 +216,15 @@ export function reconcileDrafts(
   return { drafts: nextDrafts, orderIds: nextOrderIds };
 }
 
+/** Apply a stock refresh to fields the seller has left untouched. */
+export function rebaseMenuDrafts(
+  previous: ShopMenu,
+  next: ShopMenu,
+  current: MenuDraftMap,
+): MenuDraftMap {
+  return reconcileDrafts(previous, next, current, []).drafts;
+}
+
 export type ApplyProposalResult =
   | { ok: true; drafts: MenuDraftMap; appliedCount: number }
   | { ok: false; error: "stale_revision" | "unknown_item" };

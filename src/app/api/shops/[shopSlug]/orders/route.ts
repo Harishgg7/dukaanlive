@@ -11,6 +11,7 @@ import {
   isShopSlug,
   parseOrderRequest,
 } from "@/lib/validation";
+import { buildOrderStatusPath } from "@/lib/orderStatus";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 /**
@@ -65,7 +66,10 @@ export async function POST(
         const pickupSlot = outcome.pickupSlot ?? parsed.value.pickupSlot;
         const buyerNote = outcome.buyerNote ?? parsed.value.buyerNote;
 
+        // The capability never goes into the WhatsApp message: only this
+        // private response and the buyer's own browser ever see it.
         const receipt: OrderReceipt = {
+          statusUrl: buildOrderStatusPath(outcome.statusCapability),
           orderId: outcome.orderId,
           totalPaise: outcome.totalPaise,
           lines: outcome.lines,

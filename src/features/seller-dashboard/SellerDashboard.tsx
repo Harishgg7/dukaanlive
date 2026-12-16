@@ -43,6 +43,7 @@ import { OrdersPanel } from "./OrdersPanel";
 import { ShopSettingsPanel } from "./ShopSettingsPanel";
 import { playNewOrderChime } from "./soundAlert";
 import { StorefrontShareCard } from "./StorefrontShareCard";
+import { useSellerOrderPoller } from "./useOrderPoller";
 import type {
   ConflictAlert,
   DashboardMode,
@@ -104,6 +105,8 @@ export function SellerDashboard() {
   const orderIdsRef = useRef(orderIds);
   orderIdsRef.current = orderIds;
   const prevPendingCountRef = useRef<number | null>(null);
+  // Discards a seller-dashboard response that a newer load has superseded.
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
     try {
@@ -117,9 +120,14 @@ export function SellerDashboard() {
   }, []);
 
   const loadShop = useCallback(
-    async (options?: { isRefresh?: boolean; silent?: boolean }) => {
+    async (options?: {
+      isRefresh?: boolean;
+      silent?: boolean;
+      preserveDrafts?: boolean;
+    }) => {
       const isRefresh = options?.isRefresh ?? false;
       const silent = options?.silent ?? false;
+      const preserveDrafts = options?.preserveDrafts ?? false;
 
       if (isRefresh && !silent) {
         setRefreshing(true);
@@ -131,13 +139,29 @@ export function SellerDashboard() {
         setLoadError(null);
       }
 
+      const requestSeq = loadSeqRef.current + 1;
+      loadSeqRef.current = requestSeq;
+
       const result = await fetchSellerShop();
+
+      // A newer load started while this one was in flight: drop the stale
+      // response so an older snapshot can never overwrite a newer one.
+      if (loadSeqRef.current !== requestSeq) return;
 
       if (result.kind === "ok") {
         setMode("live");
         setShop((previous) => {
           const nextMenu = result.data.menu;
-          if (!previous || (isRefresh && !silent)) {
+          if (previous && preserveDrafts) {
+            const reconciled = reconcileDrafts(
+              previous.menu,
+              nextMenu,
+              draftsRef.current,
+              orderIdsRef.current,
+            );
+            setDrafts(reconciled.drafts);
+            setOrderIds(reconciled.orderIds);
+          } else if (!previous || (isRefresh && !silent)) {
             setDrafts(createInitialDrafts(nextMenu));
             setOrderIds(nextMenu.items.map((item) => item.id));
           } else {
@@ -150,7 +174,9 @@ export function SellerDashboard() {
             setDrafts(reconciled.drafts);
             setOrderIds(reconciled.orderIds);
           }
-          return result.data;
+          return previous && preserveDrafts
+            ? { ...previous, menu: nextMenu }
+            : result.data;
         });
         if (isRefresh && !silent) {
           setConflict(null);
@@ -191,6 +217,44 @@ export function SellerDashboard() {
   useEffect(() => {
     void loadShop();
   }, [loadShop]);
+
+  const handlePolledOrders = useCallback((orders: SellerOrder[]) => {
+    // Orders only: the menu and every unsaved draft stay exactly as they are.
+    setShop((previous) => (previous ? { ...previous, orders } : previous));
+  }, []);
+
+  const handlePolledAuthFailure = useCallback(() => {
+    setMode("unauthenticated");
+  }, []);
+
+  const handleOrdersRefreshError = useCallback((message: string) => {
+    setLoadError(message);
+  }, []);
+
+  /**
+   * Background order polling.
+   *
+   * Active only on the Orders tab of a live dashboard. The poller refreshes on
+   * entry and on visibility return, pauses while the browser tab is hidden,
+   * never overlaps a request, and discards anything overtaken by a
+   * confirm/reject/payment mutation or by unmount.
+   */
+  const { refreshOrders, beginOrderMutation } = useSellerOrderPoller({
+    ordersTabActive: activeTab === "orders" && mode === "live",
+    onOrders: handlePolledOrders,
+    onUnauthenticated: handlePolledAuthFailure,
+    onManualError: handleOrdersRefreshError,
+  });
+
+  const refreshOrdersManually = useCallback(async () => {
+    setRefreshing(true);
+    setLoadError(null);
+    try {
+      await refreshOrders({ manual: true });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshOrders]);
 
   const evaluation = useMemo(() => {
     if (!shop) {
@@ -556,76 +620,87 @@ export function SellerDashboard() {
     setOrderErrors((previous) => ({ ...previous, [orderId]: undefined }));
     setConflict(null);
 
-    if (mode === "fixture") {
-      const outcome = applyOrderPatchToFixture(shop, orderId, { action });
-      if (!outcome.ok) {
-        const message =
-          outcome.code === "insufficient_stock"
-            ? "Not enough stock left to confirm this order. Refresh or update stock on the Menu tab."
-            : outcome.code === "invalid_state"
-              ? "This order status cannot be changed anymore. Refresh orders to see the latest state."
-              : "Order could not be found.";
-        setOrderErrors((previous) => ({ ...previous, [orderId]: message }));
+    // Pause background polling for the whole mutation and drop anything that
+    // was already in flight, so a pre-mutation snapshot cannot revert it.
+    const endMutation = beginOrderMutation();
+
+    try {
+      if (mode === "fixture") {
+        const outcome = applyOrderPatchToFixture(shop, orderId, { action });
+        if (!outcome.ok) {
+          const message =
+            outcome.code === "insufficient_stock"
+              ? "Not enough stock left to confirm this order. Refresh or update stock on the Menu tab."
+              : outcome.code === "invalid_state"
+                ? "This order status cannot be changed anymore. Refresh orders to see the latest state."
+                : "Order could not be found.";
+          setOrderErrors((previous) => ({ ...previous, [orderId]: message }));
+          setConflict({
+            title:
+              outcome.code === "insufficient_stock"
+                ? "Stock conflict"
+                : "Order conflict",
+            message,
+            source: "order",
+            orderId,
+          });
+        } else {
+          setShop(outcome.shop);
+          if (action === "confirm") {
+            const reconciled = reconcileDrafts(
+              shop.menu,
+              outcome.shop.menu,
+              draftsRef.current,
+              orderIdsRef.current,
+            );
+            setDrafts(reconciled.drafts);
+            setOrderIds(reconciled.orderIds);
+          }
+        }
+        return;
+      }
+
+      const result = await patchSellerOrder(shop.menu.slug, orderId, { action });
+
+      if (result.kind === "ok") {
+        replaceOrderInState(result.data);
+        // Confirming an order decrements stock and bumps menu revision on the
+        // server. This silent sync keeps the seller's unsaved drafts intact.
+        if (action === "confirm") {
+          void loadShop({
+            isRefresh: true,
+            silent: true,
+            preserveDrafts: true,
+          });
+        }
+      } else if (result.kind === "unauthenticated") {
+        setMode("unauthenticated");
+      } else if (result.kind === "conflict") {
+        setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
         setConflict({
           title:
-            outcome.code === "insufficient_stock"
+            result.code === "insufficient_stock"
               ? "Stock conflict"
-              : "Order conflict",
-          message,
+              : "Order state conflict",
+          message: result.message,
           source: "order",
           orderId,
         });
+      } else if (result.kind === "fixture_fallback") {
+        setOrderErrors((previous) => ({
+          ...previous,
+          [orderId]:
+            "Live order endpoint is not configured yet. Refresh to use fixture mode.",
+        }));
+      } else if (result.kind === "no_shop") {
+        setMode("no_shop");
       } else {
-        setShop(outcome.shop);
-        if (action === "confirm") {
-          const reconciled = reconcileDrafts(
-            shop.menu,
-            outcome.shop.menu,
-            draftsRef.current,
-            orderIdsRef.current,
-          );
-          setDrafts(reconciled.drafts);
-          setOrderIds(reconciled.orderIds);
-        }
+        setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
       }
+    } finally {
       setBusyOrderIds((previous) => ({ ...previous, [orderId]: undefined }));
-      return;
+      endMutation();
     }
-
-    const result = await patchSellerOrder(shop.menu.slug, orderId, { action });
-
-    if (result.kind === "ok") {
-      replaceOrderInState(result.data);
-      // Confirming an order decrements stock and bumps menu revision on the server.
-      if (action === "confirm") {
-        void loadShop({ isRefresh: true, silent: true });
-      }
-    } else if (result.kind === "unauthenticated") {
-      setMode("unauthenticated");
-    } else if (result.kind === "conflict") {
-      setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
-      setConflict({
-        title:
-          result.code === "insufficient_stock"
-            ? "Stock conflict"
-            : "Order state conflict",
-        message: result.message,
-        source: "order",
-        orderId,
-      });
-    } else if (result.kind === "fixture_fallback") {
-      setOrderErrors((previous) => ({
-        ...previous,
-        [orderId]:
-          "Live order endpoint is not configured yet. Refresh to use fixture mode.",
-      }));
-    } else if (result.kind === "no_shop") {
-      setMode("no_shop");
-    } else {
-      setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
-    }
-
-    setBusyOrderIds((previous) => ({ ...previous, [orderId]: undefined }));
   }
 
   async function handlePaymentChange(
@@ -637,49 +712,53 @@ export function SellerDashboard() {
     setBusyOrderIds((previous) => ({ ...previous, [orderId]: "payment" }));
     setOrderErrors((previous) => ({ ...previous, [orderId]: undefined }));
 
-    if (mode === "fixture") {
-      const outcome = applyOrderPatchToFixture(shop, orderId, { paymentStatus });
-      if (!outcome.ok) {
+    const endMutation = beginOrderMutation();
+
+    try {
+      if (mode === "fixture") {
+        const outcome = applyOrderPatchToFixture(shop, orderId, { paymentStatus });
+        if (!outcome.ok) {
+          setOrderErrors((previous) => ({
+            ...previous,
+            [orderId]: "Could not update payment status in fixture mode.",
+          }));
+        } else {
+          setShop(outcome.shop);
+        }
+        return;
+      }
+
+      const result = await patchSellerOrder(shop.menu.slug, orderId, {
+        paymentStatus,
+      });
+
+      if (result.kind === "ok") {
+        replaceOrderInState(result.data);
+      } else if (result.kind === "unauthenticated") {
+        setMode("unauthenticated");
+      } else if (result.kind === "conflict") {
+        setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
+        setConflict({
+          title: "Order conflict",
+          message: result.message,
+          source: "order",
+          orderId,
+        });
+      } else if (result.kind === "fixture_fallback") {
         setOrderErrors((previous) => ({
           ...previous,
-          [orderId]: "Could not update payment status in fixture mode.",
+          [orderId]:
+            "Live order endpoint is not configured yet. Refresh to use fixture mode.",
         }));
+      } else if (result.kind === "no_shop") {
+        setMode("no_shop");
       } else {
-        setShop(outcome.shop);
+        setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
       }
+    } finally {
       setBusyOrderIds((previous) => ({ ...previous, [orderId]: undefined }));
-      return;
+      endMutation();
     }
-
-    const result = await patchSellerOrder(shop.menu.slug, orderId, {
-      paymentStatus,
-    });
-
-    if (result.kind === "ok") {
-      replaceOrderInState(result.data);
-    } else if (result.kind === "unauthenticated") {
-      setMode("unauthenticated");
-    } else if (result.kind === "conflict") {
-      setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
-      setConflict({
-        title: "Order conflict",
-        message: result.message,
-        source: "order",
-        orderId,
-      });
-    } else if (result.kind === "fixture_fallback") {
-      setOrderErrors((previous) => ({
-        ...previous,
-        [orderId]:
-          "Live order endpoint is not configured yet. Refresh to use fixture mode.",
-      }));
-    } else if (result.kind === "no_shop") {
-      setMode("no_shop");
-    } else {
-      setOrderErrors((previous) => ({ ...previous, [orderId]: result.message }));
-    }
-
-    setBusyOrderIds((previous) => ({ ...previous, [orderId]: undefined }));
   }
 
   if (mode === "loading") {
@@ -867,7 +946,11 @@ export function SellerDashboard() {
               </button>
               <button
                 type="button"
-                onClick={() => void loadShop({ isRefresh: true })}
+                onClick={() =>
+                  activeTab === "orders"
+                    ? void refreshOrdersManually()
+                    : void loadShop({ isRefresh: true })
+                }
                 disabled={refreshing}
                 className="min-h-9 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3 py-1 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] active:scale-[0.98] disabled:opacity-50"
               >
@@ -1023,6 +1106,7 @@ export function SellerDashboard() {
               void handlePaymentChange(orderId, paymentStatus)
             }
             onRefresh={() => void loadShop({ isRefresh: true })}
+            onRefreshOrders={() => void refreshOrdersManually()}
           />
         )}
       </div>
