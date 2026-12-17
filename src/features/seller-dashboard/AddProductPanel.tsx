@@ -24,6 +24,7 @@ import {
   addProductToMenuFixture,
   dietaryLabel,
   formatRupeesInput,
+  parseOptionalCostPaise,
   parseRupeesToPaise,
   parseStockInput,
 } from "./menuDraft";
@@ -61,6 +62,7 @@ export function AddProductPanel({
   const nameId = useId();
   const descriptionId = useId();
   const priceId = useId();
+  const costPriceId = useId();
   const stockId = useId();
   const categoryId = useId();
   const categoryListId = useId();
@@ -73,6 +75,7 @@ export function AddProductPanel({
   const [note, setNote] = useState("");
   const [description, setDescription] = useState("");
   const [priceInput, setPriceInput] = useState("");
+  const [costPriceInput, setCostPriceInput] = useState("");
   const [stockInput, setStockInput] = useState("");
   const [category, setCategory] = useState("");
   const [dietary, setDietary] = useState<DietaryTag>("veg");
@@ -95,6 +98,7 @@ export function AddProductPanel({
   });
 
   const pricePaise = parseRupeesToPaise(priceInput);
+  const parsedCost = parseOptionalCostPaise(costPriceInput);
   const stock = parseStockInput(stockInput);
   const trimmedName = name.trim();
   const trimmedDescription = description.trim();
@@ -158,6 +162,7 @@ export function AddProductPanel({
     setName("");
     setDescription("");
     setPriceInput("");
+    setCostPriceInput("");
     setStockInput("");
     setCategory("");
     setDietary("veg");
@@ -182,6 +187,7 @@ export function AddProductPanel({
       descriptionError ||
       categoryError ||
       priceError ||
+      !parsedCost.ok ||
       stockError ||
       urlValidationError
     ) {
@@ -197,6 +203,7 @@ export function AddProductPanel({
       ...(trimmedCategory.length > 0 ? { category: trimmedCategory } : {}),
       dietary,
       ...(trimmedImageUrl.length > 0 ? { imageUrl: trimmedImageUrl } : {}),
+      ...(parsedCost.value !== null ? { costPricePaise: parsedCost.value } : {}),
     };
 
     if (isFixtureMode) {
@@ -572,6 +579,40 @@ export function AddProductPanel({
                   {priceError}
                 </p>
               ) : null}
+            </div>
+
+            <div>
+              <label
+                htmlFor={costPriceId}
+                className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+              >
+                Purchase cost (₹){" "}
+                <span className="normal-case tracking-normal">(optional)</span>
+              </label>
+              <div className="mt-1.5 flex items-center rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] focus-within:border-[#C58B45] focus-within:ring-2 focus-within:ring-[#C58B45]/25">
+                <span className="pl-3.5 text-sm font-semibold text-[#68412D]" aria-hidden="true">
+                  ₹
+                </span>
+                <input
+                  id={costPriceId}
+                  name="productCostPrice"
+                  type="text"
+                  inputMode="decimal"
+                  value={costPriceInput}
+                  onChange={(event) => setCostPriceInput(event.target.value)}
+                  placeholder="e.g. 220"
+                  className="min-h-12 w-full bg-transparent px-2 py-2 text-sm font-semibold tabular-nums text-[#30180F] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+              {showErrors && !parsedCost.ok ? (
+                <p className="mt-1.5 text-xs font-medium text-[#C47756]">
+                  Enter a valid cost (₹0–₹10,000) or leave blank.
+                </p>
+              ) : (
+                <p className="mt-1.5 text-xs text-[#68412D]">
+                  Used only in Smart Profit &amp; Discount Optimizer.
+                </p>
+              )}
             </div>
 
             <div>

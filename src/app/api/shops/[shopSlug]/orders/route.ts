@@ -55,6 +55,8 @@ export async function POST(
       pickupSlot: parsed.value.pickupSlot,
       buyerNote: parsed.value.buyerNote,
       buyerPhone: parsed.value.buyerPhone,
+      loyaltyRewardId: parsed.value.loyaltyRewardId,
+      redeemPoints: parsed.value.redeemPoints,
     });
 
     switch (outcome.status) {
@@ -96,6 +98,12 @@ export async function POST(
         if (buyerNote) {
           receipt.buyerNote = buyerNote;
         }
+        if (outcome.loyaltyPointsRedeemed) {
+          receipt.loyaltyPointsRedeemed = outcome.loyaltyPointsRedeemed;
+        }
+        if (outcome.loyaltyDiscountPaise) {
+          receipt.loyaltyDiscountPaise = outcome.loyaltyDiscountPaise;
+        }
         return jsonOk(receipt);
       }
       case "not_found":
@@ -110,6 +118,8 @@ export async function POST(
         return jsonError(409, "insufficient_stock");
       case "idempotency_conflict":
         return jsonError(409, "idempotency_conflict");
+      case "loyalty_error":
+        return jsonError(409, outcome.code);
     }
   } catch (error) {
     return apiErrorResponse(error);

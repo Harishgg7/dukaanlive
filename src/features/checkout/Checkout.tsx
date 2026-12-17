@@ -10,9 +10,14 @@ import {
   type ReactElement,
 } from "react";
 
-import type { FulfillmentType, PaymentMethod } from "@/lib/contracts";
+import type {
+  FulfillmentType,
+  PaymentMethod,
+  PublicLoyaltyStatus,
+} from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
+  isE164Phone,
   MAX_BUYER_NAME,
   MAX_BUYER_NOTE,
   MAX_FLAT_NUMBER,
@@ -105,6 +110,10 @@ export function Checkout({
   );
   const [rememberBuyer, setRememberBuyer] = useState(false);
   const prefilledRef = useRef(false);
+  const [loyaltyStatus, setLoyaltyStatus] =
+    useState<PublicLoyaltyStatus | null>(null);
+  const [loyaltyLoading, setLoyaltyLoading] = useState(false);
+  const [selectedRewardId, setSelectedRewardId] = useState<string>("");
 
   const buyerNameInputRef = useRef<HTMLInputElement>(null);
   const flatNumberInputRef = useRef<HTMLInputElement>(null);
@@ -146,6 +155,69 @@ export function Checkout({
     fulfillmentType === "pickup" ? "Pickup" : flatNumber;
   const effectivePickupSlot =
     fulfillmentType === "pickup" ? pickupSlot.trim() : "";
+
+  const normalizedPhoneForLoyalty = useMemo(
+    () => normalizeBuyerPhoneInput(buyerPhone),
+    [buyerPhone],
+  );
+
+  useEffect(() => {
+    if (!isE164Phone(normalizedPhoneForLoyalty)) {
+      setLoyaltyStatus(null);
+      setSelectedRewardId("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoyaltyLoading(true);
+      fetch(
+        `/api/shops/${encodeURIComponent(shopSlug)}/loyalty?phone=${encodeURIComponent(normalizedPhoneForLoyalty)}`,
+        { cache: "no-store", signal: controller.signal },
+      )
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return (await res.json()) as PublicLoyaltyStatus;
+        })
+        .then((data) => {
+          if (!controller.signal.aborted) {
+            setLoyaltyStatus(data);
+            setLoyaltyLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            setLoyaltyLoading(false);
+          }
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [shopSlug, normalizedPhoneForLoyalty]);
+
+  const activeLoyaltyReward = useMemo(() => {
+    if (!loyaltyStatus || !selectedRewardId) return null;
+    const reward = loyaltyStatus.rewards.find((r) => r.id === selectedRewardId);
+    if (!reward) return null;
+    if (
+      loyaltyStatus.pointsBalance < reward.pointsCost ||
+      summary.estimatedSubtotalPaise < reward.minOrderPaise
+    ) {
+      return null;
+    }
+    return reward;
+  }, [loyaltyStatus, selectedRewardId, summary.estimatedSubtotalPaise]);
+
+  const loyaltyDiscountPaise = activeLoyaltyReward
+    ? Math.min(summary.estimatedSubtotalPaise, activeLoyaltyReward.discountPaise)
+    : 0;
+  const estimatedAfterLoyaltyPaise = Math.max(
+    0,
+    summary.estimatedSubtotalPaise - loyaltyDiscountPaise,
+  );
 
   const validation = useMemo(
     () =>
@@ -276,6 +348,7 @@ export function Checkout({
       pickupSlot: effectivePickupSlot,
       buyerNote,
       buyerPhone,
+      loyaltyRewardId: activeLoyaltyReward?.id,
     });
 
     const idempotencyKey =
@@ -296,6 +369,7 @@ export function Checkout({
       pickupSlot: effectivePickupSlot,
       buyerNote,
       buyerPhone,
+      loyaltyRewardId: activeLoyaltyReward?.id,
     });
 
     if (!validatedPayload.ok) {
@@ -431,7 +505,7 @@ export function Checkout({
     );
   }
 
-  const estimatedTotalFormatted = formatPaise(summary.estimatedSubtotalPaise);
+  const estimatedTotalFormatted = formatPaise(estimatedAfterLoyaltyPaise);
   const canPlaceOrder =
     !isSubmitting && !summary.cartBlockingReason && isOpen !== false;
   const ctaText = isSubmitting
@@ -848,6 +922,61 @@ export function Checkout({
                         {visibleErrors.buyerPhone}
                       </p>
                     ) : null}
+
+                    {loyaltyLoading ? (
+                      <p className="mt-2 text-xs text-ink-muted">
+                        Checking loyalty points…
+                      </p>
+                    ) : loyaltyStatus && loyaltyStatus.loyaltyEnabled ? (
+                      <div className="mt-2.5 rounded-xl border border-[#c7dbce] bg-[#eef5f0] p-3 text-xs text-[#12402b]">
+                        <p className="font-semibold">
+                          Loyalty balance: {loyaltyStatus.pointsBalance} pts
+                          {loyaltyStatus.pointsPer100Inr > 0
+                            ? ` · Earn ${loyaltyStatus.pointsPer100Inr} pts/₹100`
+                            : ""}
+                        </p>
+                        {loyaltyStatus.rewards.length > 0 ? (
+                          <div className="mt-2 space-y-1.5">
+                            {loyaltyStatus.rewards.map((reward) => {
+                              const eligible =
+                                loyaltyStatus.pointsBalance >= reward.pointsCost &&
+                                summary.estimatedSubtotalPaise >=
+                                  reward.minOrderPaise;
+                              const checked = activeLoyaltyReward?.id === reward.id;
+                              return (
+                                <label
+                                  key={reward.id}
+                                  className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 ${
+                                    eligible
+                                      ? "cursor-pointer border-[#12402b]/25 bg-white"
+                                      : "border-line bg-cream/60 opacity-60"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      disabled={!eligible || isSubmitting}
+                                      checked={checked}
+                                      onChange={() =>
+                                        setSelectedRewardId(
+                                          checked ? "" : reward.id,
+                                        )
+                                      }
+                                    />
+                                    <span className="font-medium text-ink">
+                                      {reward.title} ({reward.pointsCost} pts)
+                                    </span>
+                                  </span>
+                                  <span className="font-semibold">
+                                    −{formatPaise(reward.discountPaise)}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* Optional Order Note */}
@@ -1185,9 +1314,17 @@ export function Checkout({
                 </ul>
 
                 <div className="mt-4 space-y-2 border-t border-line pt-4">
+                  {loyaltyDiscountPaise > 0 ? (
+                    <div className="flex items-baseline justify-between gap-3 text-xs font-semibold text-[#12402b]">
+                      <span>Loyalty reward discount</span>
+                      <span className="tabular-nums">
+                        −{formatPaise(loyaltyDiscountPaise)}
+                      </span>
+                    </div>
+                  ) : null}
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="text-sm font-semibold text-ink">
-                      Estimated subtotal
+                      Estimated total
                     </span>
                     <span
                       data-testid="estimated-subtotal"

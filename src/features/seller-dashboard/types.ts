@@ -7,7 +7,12 @@ import type {
   ShopMenu,
 } from "@/lib/contracts";
 
-export type DashboardTab = "menu" | "orders";
+export type DashboardTab =
+  | "menu"
+  | "orders"
+  | "insights"
+  | "customers"
+  | "supply";
 
 export type DashboardMode =
   | "loading"
@@ -19,6 +24,7 @@ export type DashboardMode =
 
 export type MenuItemDraft = {
   priceInput: string;
+  costPriceInput: string;
   stockInput: string;
   soldOut: boolean;
   nameInput: string;
@@ -37,6 +43,7 @@ export type MenuDraftMap = Record<string, MenuItemDraft>;
 
 export type ItemFieldErrors = {
   price?: string;
+  costPrice?: string;
   stock?: string;
   name?: string;
   description?: string;

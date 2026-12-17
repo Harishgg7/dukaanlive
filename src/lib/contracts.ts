@@ -26,6 +26,14 @@ export type ShopItem = {
   imageUrl?: string;
   archived?: boolean;
   position?: number;
+  /** Seller-only purchase/unit cost in integer paise. Never exposed publicly. */
+  costPricePaise?: number | null;
+  /** Seller-only per-item minimum profit margin override in basis points (e.g. 1500 = 15%). */
+  minMarginBps?: number | null;
+  /** Seller-only item creation timestamp (ISO-8601). */
+  createdAt?: string;
+  /** Seller-only timestamp when stock was last added or restocked (ISO-8601). */
+  lastRestockedAt?: string;
 };
 
 /** One line of a buyer's cart. `itemId` refers to a `ShopItem` in the same shop. */
@@ -55,12 +63,15 @@ export type NewProductInput = {
   category?: string;
   dietary?: DietaryTag;
   imageUrl?: string;
+  costPricePaise?: number;
 };
 
 /** A proposed edit to one existing menu item. Unchanged fields are simply absent. */
 export type MenuChange = {
   itemId: string;
   pricePaise?: number;
+  costPricePaise?: number | null;
+  minMarginBps?: number | null;
   stock?: number;
   soldOut?: boolean;
   name?: string;
@@ -112,6 +123,7 @@ export type OrderLine = {
   name: string;
   quantity: number;
   unitPricePaise: number;
+  unitCostPaise?: number | null;
 };
 
 /** Request body for POST /api/shops/[shopSlug]/orders. */
@@ -126,6 +138,8 @@ export type OrderRequest = {
   pickupSlot?: string;
   buyerNote?: string;
   buyerPhone?: string;
+  loyaltyRewardId?: string;
+  redeemPoints?: number;
 };
 
 /** Private response body for a successful checkout. */
@@ -140,6 +154,8 @@ export type OrderReceipt = {
   fulfillmentType?: FulfillmentType;
   pickupSlot?: string;
   buyerNote?: string;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountPaise?: number;
   /**
    * Site-relative private status link (`/o/<capability>`).
    *
@@ -179,6 +195,9 @@ export type SellerOrder = {
   pickupSlot?: string;
   buyerNote?: string;
   buyerPhone?: string;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountPaise?: number;
+  loyaltyPointsEarned?: number;
 };
 
 /** Seller-only shop settings (includes private phone & UPI VPA). */
@@ -226,4 +245,353 @@ export type SellerShop = {
   orders: SellerOrder[];
   settings?: ShopSettings;
   templates?: MenuTemplate[];
+};
+
+
+/** Seller-configured thresholds for margin protection, retention, and loyalty. */
+export type BiSettings = {
+  minProfitMarginBps: number;
+  retentionInactiveDays: number;
+  loyaltyEnabled: boolean;
+  loyaltyPointsPer100Inr: number;
+  loyaltyPointValuePaise: number;
+};
+
+export type BiSettingsUpdate = Partial<BiSettings>;
+
+/** Seller-entered operating expense (never invented). */
+export type ShopExpense = {
+  id: string;
+  title: string;
+  category: string;
+  amountPaise: number;
+  incurredOn: string;
+  notes: string;
+  createdAt: string;
+};
+
+export type ShopExpenseInput = {
+  title: string;
+  category: string;
+  amountPaise: number;
+  incurredOn: string;
+  notes?: string;
+};
+
+export type DemandRequestStatus = "open" | "stocked" | "dismissed";
+
+export type DemandRequestRecord = {
+  id: string;
+  itemName: string;
+  normalizedName: string;
+  buyerNote: string;
+  buyerPhone: string;
+  status: DemandRequestStatus;
+  createdAt: string;
+};
+
+export type DemandInsightItem = {
+  normalizedName: string;
+  displayName: string;
+  totalRequests: number;
+  openRequests: number;
+  latestRequestedAt: string;
+  sampleNotes: string[];
+  matchingCatalogItemId: string | null;
+};
+
+export type CustomerDemandSummary = {
+  totalRequests: number;
+  openRequests: number;
+  insights: DemandInsightItem[];
+  recentRequests: DemandRequestRecord[];
+};
+
+export type SupplierRecord = {
+  id: string;
+  name: string;
+  phone: string;
+  notes: string;
+  createdAt: string;
+};
+
+export type SupplierPriceEntry = {
+  id: string;
+  supplierId: string;
+  supplierName: string;
+  itemId: string | null;
+  productName: string;
+  normalizedProduct: string;
+  unitPricePaise: number;
+  unitLabel: string;
+  notes: string;
+  recordedAt: string;
+};
+
+export type SupplierQuoteComparison = {
+  supplierId: string;
+  supplierName: string;
+  unitPricePaise: number;
+  unitLabel: string;
+  recordedAt: string;
+  deltaFromCheapestPaise: number;
+  deltaPercent: number;
+  isCheapest: boolean;
+};
+
+export type SupplierProductComparison = {
+  normalizedProduct: string;
+  productName: string;
+  itemId: string | null;
+  cheapestSupplierId: string;
+  cheapestSupplierName: string;
+  cheapestPricePaise: number;
+  highestPricePaise: number;
+  potentialSavingsPaise: number;
+  quotes: SupplierQuoteComparison[];
+  history: SupplierPriceEntry[];
+};
+
+export type SupplierComparisonSummary = {
+  suppliers: SupplierRecord[];
+  comparisons: SupplierProductComparison[];
+  recentHistory: SupplierPriceEntry[];
+};
+
+export type LoyaltyAccount = {
+  id: string;
+  customerPhone: string;
+  buyerName: string;
+  flatNumber: string;
+  pointsBalance: number;
+  lifetimeEarned: number;
+  lifetimeRedeemed: number;
+  updatedAt: string;
+};
+
+export type LoyaltyReward = {
+  id: string;
+  title: string;
+  description: string;
+  pointsCost: number;
+  discountPaise: number;
+  minOrderPaise: number;
+  active: boolean;
+  createdAt: string;
+};
+
+export type LoyaltyTransaction = {
+  id: string;
+  accountId: string;
+  customerPhone: string;
+  buyerName: string;
+  orderId: string | null;
+  deltaPoints: number;
+  reason: string;
+  createdAt: string;
+};
+
+export type PublicLoyaltyStatus = {
+  loyaltyEnabled: boolean;
+  pointsPer100Inr: number;
+  pointValuePaise: number;
+  pointsBalance: number;
+  rewards: LoyaltyReward[];
+};
+
+export type SellerLoyaltySummary = {
+  settings: Pick<
+    BiSettings,
+    "loyaltyEnabled" | "loyaltyPointsPer100Inr" | "loyaltyPointValuePaise"
+  >;
+  totalPointsOutstanding: number;
+  accounts: LoyaltyAccount[];
+  rewards: LoyaltyReward[];
+  transactions: LoyaltyTransaction[];
+};
+
+export type ProfitItemRow = {
+  itemId: string;
+  name: string;
+  unitsSold: number;
+  revenuePaise: number;
+  costPricePaise: number | null;
+  cogsPaise: number | null;
+  grossProfitPaise: number | null;
+  marginPercent: number | null;
+  hasCostData: boolean;
+};
+
+export type ProfitAnalysisSummary = {
+  confirmedOrderCount: number;
+  totalRevenuePaise: number;
+  loyaltyDiscountGivenPaise: number;
+  knownCostRevenuePaise: number;
+  knownCogsPaise: number;
+  totalExpensesPaise: number;
+  grossProfitPaise: number | null;
+  netProfitPaise: number | null;
+  grossMarginPercent: number | null;
+  netMarginPercent: number | null;
+  costCoveragePercent: number;
+  itemsMissingCost: Array<{ itemId: string; name: string }>;
+  productProfitability: ProfitItemRow[];
+};
+
+export type UnsoldStockStatus = "slow_moving" | "excess" | "dead_stock" | "healthy";
+
+export type UnsoldStockItem = {
+  itemId: string;
+  name: string;
+  stock: number;
+  pricePaise: number;
+  unitsSold30d: number;
+  dailyVelocity: number;
+  estimatedDaysOfSupply: number | null;
+  inventoryAgeDays: number | null;
+  ageSource: "restocked" | "created" | "unknown";
+  status: UnsoldStockStatus;
+  suggestion: string;
+};
+
+export type UnsoldStockSummary = {
+  lookbackDays: number;
+  slowMovingCount: number;
+  excessStockUnits: number;
+  items: UnsoldStockItem[];
+};
+
+export type DiscountRecommendationStatus =
+  | "recommended"
+  | "blocked_min_margin"
+  | "missing_cost"
+  | "healthy_demand";
+
+export type DiscountRecommendation = {
+  itemId: string;
+  name: string;
+  currentPricePaise: number;
+  costPricePaise: number | null;
+  minMarginBps: number;
+  stock: number;
+  unitsSold30d: number;
+  status: DiscountRecommendationStatus;
+  recommendedDiscountPct: number;
+  expectedSellingPricePaise: number;
+  estimatedUnitProfitPaise: number | null;
+  estimatedMarginPercent: number | null;
+  maxSafeDiscountPct: number | null;
+  reason: string;
+};
+
+export type DiscountOptimizerSummary = {
+  defaultMinMarginBps: number;
+  recommendations: DiscountRecommendation[];
+};
+
+export type CustomerRetentionStatus = "active" | "declining" | "inactive" | "new";
+
+export type CustomerRetentionRow = {
+  customerKey: string;
+  buyerName: string;
+  buyerPhone: string;
+  flatNumber: string;
+  orderCount: number;
+  totalSpentPaise: number;
+  lastOrderAt: string;
+  daysSinceLastOrder: number;
+  averageGapDays: number | null;
+  status: CustomerRetentionStatus;
+  recommendedOffer: string;
+};
+
+export type RetentionPredictorSummary = {
+  inactiveThresholdDays: number;
+  totalCustomers: number;
+  repeatCustomers: number;
+  decliningCount: number;
+  inactiveCount: number;
+  hasSufficientData: boolean;
+  dataNote: string;
+  customers: CustomerRetentionRow[];
+};
+
+export type FestivalEvent = {
+  id: string;
+  name: string;
+  date: string;
+  daysAway: number;
+  categoryFocus: string[];
+  prepGuidance: string;
+};
+
+export type FestivalDemandSuggestion = {
+  itemId: string;
+  name: string;
+  currentStock: number;
+  historicalAvgDailyUnits: number;
+  recommendedStockQty: number | null;
+  additionalUnitsNeeded: number | null;
+  predictionStatus: "data_backed" | "insufficient_historical_data";
+  rationale: string;
+};
+
+export type FestivalDemandSummary = {
+  hasSufficientHistory: boolean;
+  confirmedOrdersAnalyzed: number;
+  historySpanDays: number;
+  historyNotice: string;
+  upcomingFestivals: FestivalEvent[];
+  suggestions: FestivalDemandSuggestion[];
+};
+
+export type HealthPillar = {
+  id: "sales" | "profitability" | "inventory" | "retention";
+  label: string;
+  score: number;
+  maxScore: number;
+  weightPercent: number;
+  status: "strong" | "fair" | "needs_attention" | "incomplete_data";
+  detail: string;
+};
+
+export type BusinessHealthScoreSummary = {
+  overallScore: number;
+  grade: "Excellent" | "Good" | "Needs Attention" | "Critical";
+  formulaExplanation: string;
+  pillars: HealthPillar[];
+  actionableSuggestions: string[];
+};
+
+export type AiCoachSuggestion = {
+  headline: string;
+  dailySummary: string;
+  itemsToPromote: string[];
+  underperformingItems: string[];
+  operationalActions: string[];
+};
+
+export type AiCoachSnapshot = {
+  id: string;
+  source: "adaption_ai" | "rule_based";
+  createdAt: string;
+  aiUnavailableReason?: string;
+  payload: AiCoachSuggestion;
+};
+
+export type SellerIntelligencePayload = {
+  generatedAt: string;
+  isSampleData: boolean;
+  biSettings: BiSettings;
+  healthScore: BusinessHealthScoreSummary;
+  coach: AiCoachSnapshot | null;
+  profit: ProfitAnalysisSummary;
+  unsoldStock: UnsoldStockSummary;
+  discounts: DiscountOptimizerSummary;
+  demand: CustomerDemandSummary;
+  suppliers: SupplierComparisonSummary;
+  retention: RetentionPredictorSummary;
+  festival: FestivalDemandSummary;
+  loyalty: SellerLoyaltySummary;
+  expenses: ShopExpense[];
 };

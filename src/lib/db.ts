@@ -44,6 +44,9 @@ type OrderRow = {
   pickup_slot?: string;
   buyer_note?: string;
   buyer_phone?: string;
+  loyalty_points_redeemed?: number;
+  loyalty_discount_paise?: number;
+  loyalty_points_earned?: number;
 };
 
 type LineRow = {
@@ -52,6 +55,7 @@ type LineRow = {
   name: string;
   quantity: number;
   unit_price_paise: number;
+  unit_cost_paise?: number | null;
 };
 
 type TemplateRow = {
@@ -62,8 +66,8 @@ type TemplateRow = {
 };
 
 const ORDER_COLUMNS =
-  "id,total_paise,buyer_name,flat_number,payment_method,status,payment_status,created_at,fulfillment_type,pickup_slot,buyer_note,buyer_phone";
-const LINE_COLUMNS = "order_id,item_id,name,quantity,unit_price_paise";
+  "id,total_paise,buyer_name,flat_number,payment_method,status,payment_status,created_at,fulfillment_type,pickup_slot,buyer_note,buyer_phone,loyalty_points_redeemed,loyalty_discount_paise,loyalty_points_earned";
+const LINE_COLUMNS = "order_id,item_id,name,quantity,unit_price_paise,unit_cost_paise";
 const TEMPLATE_COLUMNS = "id,name,items_snapshot,created_at";
 const SELLER_ORDER_LIMIT = 50;
 
@@ -82,12 +86,16 @@ function isFulfillment(value: unknown): value is FulfillmentType {
 }
 
 function toOrderLine(row: LineRow): OrderLine {
-  return {
+  const line: OrderLine = {
     itemId: row.item_id,
     name: row.name,
     quantity: row.quantity,
     unitPricePaise: row.unit_price_paise,
   };
+  if (typeof row.unit_cost_paise === "number") {
+    line.unitCostPaise = row.unit_cost_paise;
+  }
+  return line;
 }
 
 function toSellerOrder(row: OrderRow, lines: LineRow[]): SellerOrder {
@@ -114,6 +122,15 @@ function toSellerOrder(row: OrderRow, lines: LineRow[]): SellerOrder {
   }
   if (typeof row.buyer_phone === "string" && row.buyer_phone.length > 0) {
     order.buyerPhone = row.buyer_phone;
+  }
+  if (typeof row.loyalty_points_redeemed === "number" && row.loyalty_points_redeemed > 0) {
+    order.loyaltyPointsRedeemed = row.loyalty_points_redeemed;
+  }
+  if (typeof row.loyalty_discount_paise === "number" && row.loyalty_discount_paise > 0) {
+    order.loyaltyDiscountPaise = row.loyalty_discount_paise;
+  }
+  if (typeof row.loyalty_points_earned === "number" && row.loyalty_points_earned > 0) {
+    order.loyaltyPointsEarned = row.loyalty_points_earned;
   }
 
   return order;
@@ -272,6 +289,10 @@ function parseMenuJson(value: unknown, errorCode = "invalid_menu_result"): ShopM
     if (typeof entry.imageUrl === "string") item.imageUrl = entry.imageUrl;
     if (typeof entry.archived === "boolean") item.archived = entry.archived;
     if (typeof entry.position === "number") item.position = entry.position;
+    if (typeof entry.costPricePaise === "number") item.costPricePaise = entry.costPricePaise;
+    if (typeof entry.minMarginBps === "number") item.minMarginBps = entry.minMarginBps;
+    if (typeof entry.createdAt === "string") item.createdAt = entry.createdAt;
+    if (typeof entry.lastRestockedAt === "string") item.lastRestockedAt = entry.lastRestockedAt;
 
     items.push(item);
   }
@@ -595,19 +616,34 @@ export async function addShopItem(input: {
   category?: string;
   dietary?: DietaryTag;
   imageUrl?: string;
+  costPricePaise?: number;
 }): Promise<AddItemOutcome> {
   const client = createServiceClient();
-  const { data, error } = await client.rpc("add_shop_item_v2", {
-    p_shop_slug: input.shopSlug,
-    p_owner_user_id: input.ownerUserId,
-    p_name: input.name,
-    p_description: input.description,
-    p_price_paise: input.pricePaise,
-    p_stock: input.stock,
-    p_category: input.category ?? "",
-    p_dietary: input.dietary ?? "veg",
-    p_image_url: input.imageUrl ?? "",
-  });
+  const { data, error } =
+    input.costPricePaise !== undefined
+      ? await client.rpc("add_shop_item_v3", {
+          p_shop_slug: input.shopSlug,
+          p_owner_user_id: input.ownerUserId,
+          p_name: input.name,
+          p_description: input.description,
+          p_price_paise: input.pricePaise,
+          p_stock: input.stock,
+          p_category: input.category ?? "",
+          p_dietary: input.dietary ?? "veg",
+          p_image_url: input.imageUrl ?? "",
+          p_cost_price_paise: input.costPricePaise,
+        })
+      : await client.rpc("add_shop_item_v2", {
+          p_shop_slug: input.shopSlug,
+          p_owner_user_id: input.ownerUserId,
+          p_name: input.name,
+          p_description: input.description,
+          p_price_paise: input.pricePaise,
+          p_stock: input.stock,
+          p_category: input.category ?? "",
+          p_dietary: input.dietary ?? "veg",
+          p_image_url: input.imageUrl ?? "",
+        });
   if (error) throw error;
   if (!isRecord(data)) throw new Error("invalid_item_result");
 
@@ -636,6 +672,8 @@ export type CheckoutOutcome =
       fulfillmentType?: FulfillmentType;
       pickupSlot?: string;
       buyerNote?: string;
+      loyaltyPointsRedeemed?: number;
+      loyaltyDiscountPaise?: number;
       /** Server-generated capability for the buyer's private status link. */
       statusCapability: string;
       replayed: boolean;
@@ -645,7 +683,16 @@ export type CheckoutOutcome =
   | { status: "unknown_item" }
   | { status: "insufficient_stock"; itemId: string | null }
   | { status: "idempotency_conflict" }
-  | { status: "shop_closed"; pausedReason?: string };
+  | { status: "shop_closed"; pausedReason?: string }
+  | {
+      status: "loyalty_error";
+      code:
+        | "loyalty_disabled"
+        | "loyalty_phone_required"
+        | "insufficient_loyalty_points"
+        | "loyalty_reward_invalid"
+        | "loyalty_min_order_not_met";
+    };
 
 export type CheckoutInput = {
   shopSlug: string;
@@ -659,23 +706,43 @@ export type CheckoutInput = {
   pickupSlot?: string;
   buyerNote?: string;
   buyerPhone?: string;
+  loyaltyRewardId?: string;
+  redeemPoints?: number;
 };
 
 export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutcome> {
   const client = createServiceClient();
-  const { data, error } = await client.rpc("checkout_order_v2", {
-    p_shop_slug: input.shopSlug,
-    p_idempotency_key: input.idempotencyKey,
-    p_request_hash: input.requestHash,
-    p_items: input.items,
-    p_buyer_name: input.buyerName,
-    p_flat_number: input.flatNumber,
-    p_payment_method: input.paymentMethod,
-    p_fulfillment_type: input.fulfillmentType ?? "delivery",
-    p_pickup_slot: input.pickupSlot ?? "",
-    p_buyer_note: input.buyerNote ?? "",
-    p_buyer_phone: input.buyerPhone ?? "",
-  });
+  const usesLoyalty =
+    Boolean(input.loyaltyRewardId) || (input.redeemPoints ?? 0) > 0;
+  const { data, error } = usesLoyalty
+    ? await client.rpc("checkout_order_v3", {
+        p_shop_slug: input.shopSlug,
+        p_idempotency_key: input.idempotencyKey,
+        p_request_hash: input.requestHash,
+        p_items: input.items,
+        p_buyer_name: input.buyerName,
+        p_flat_number: input.flatNumber,
+        p_payment_method: input.paymentMethod,
+        p_fulfillment_type: input.fulfillmentType ?? "delivery",
+        p_pickup_slot: input.pickupSlot ?? "",
+        p_buyer_note: input.buyerNote ?? "",
+        p_buyer_phone: input.buyerPhone ?? "",
+        p_loyalty_reward_id: input.loyaltyRewardId ?? null,
+        p_redeem_points: input.redeemPoints ?? 0,
+      })
+    : await client.rpc("checkout_order_v2", {
+        p_shop_slug: input.shopSlug,
+        p_idempotency_key: input.idempotencyKey,
+        p_request_hash: input.requestHash,
+        p_items: input.items,
+        p_buyer_name: input.buyerName,
+        p_flat_number: input.flatNumber,
+        p_payment_method: input.paymentMethod,
+        p_fulfillment_type: input.fulfillmentType ?? "delivery",
+        p_pickup_slot: input.pickupSlot ?? "",
+        p_buyer_note: input.buyerNote ?? "",
+        p_buyer_phone: input.buyerPhone ?? "",
+      });
   if (error) throw error;
 
   if (!isRecord(data)) throw new Error("invalid_checkout_result");
@@ -702,6 +769,12 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
           status: "insufficient_stock",
           itemId: typeof data.itemId === "string" ? data.itemId : null,
         };
+      case "loyalty_disabled":
+      case "loyalty_phone_required":
+      case "insufficient_loyalty_points":
+      case "loyalty_reward_invalid":
+      case "loyalty_min_order_not_met":
+        return { status: "loyalty_error", code: data.error };
       default:
         throw new Error("unexpected_checkout_error");
     }
@@ -741,6 +814,18 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
   }
   if (typeof order.buyerNote === "string" && order.buyerNote.length > 0) {
     outcome.buyerNote = order.buyerNote;
+  }
+  if (
+    typeof order.loyaltyPointsRedeemed === "number" &&
+    order.loyaltyPointsRedeemed > 0
+  ) {
+    outcome.loyaltyPointsRedeemed = order.loyaltyPointsRedeemed;
+  }
+  if (
+    typeof order.loyaltyDiscountPaise === "number" &&
+    order.loyaltyDiscountPaise > 0
+  ) {
+    outcome.loyaltyDiscountPaise = order.loyaltyDiscountPaise;
   }
 
   return outcome;

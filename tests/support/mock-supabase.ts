@@ -169,6 +169,75 @@ async function handleRpc(
       );
       return res.rows[0]?.result ?? null;
     }
+    case "checkout_order_v3": {
+      const res = await db.query<{ result: unknown }>(
+        `select public.checkout_order_v3(
+          $1, $2::uuid, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13
+        ) as result`,
+        [
+          body.p_shop_slug,
+          body.p_idempotency_key,
+          body.p_request_hash,
+          JSON.stringify(body.p_items ?? []),
+          body.p_buyer_name,
+          body.p_flat_number,
+          body.p_payment_method,
+          body.p_fulfillment_type ?? "delivery",
+          body.p_pickup_slot ?? "",
+          body.p_buyer_note ?? "",
+          body.p_buyer_phone ?? "",
+          body.p_loyalty_reward_id ?? null,
+          body.p_redeem_points ?? 0,
+        ],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "add_shop_item_v3": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.add_shop_item_v3($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10) as result",
+        [
+          body.p_shop_slug,
+          body.p_owner_user_id,
+          body.p_name,
+          body.p_description ?? "",
+          body.p_price_paise,
+          body.p_stock,
+          body.p_category ?? "",
+          body.p_dietary ?? "veg",
+          body.p_image_url ?? "",
+          body.p_cost_price_paise ?? null,
+        ],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "update_bi_settings": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.update_bi_settings($1, $2::uuid, $3::jsonb) as result",
+        [body.p_shop_slug, body.p_owner_user_id, JSON.stringify(body.p_settings ?? {})],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "confirm_order": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.confirm_order($1, $2::uuid, $3::uuid) as result",
+        [body.p_shop_slug, body.p_owner_user_id, body.p_order_id],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "reject_order": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.reject_order($1, $2::uuid, $3::uuid) as result",
+        [body.p_shop_slug, body.p_owner_user_id, body.p_order_id],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "set_order_payment_status": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.set_order_payment_status($1, $2::uuid, $3::uuid, $4) as result",
+        [body.p_shop_slug, body.p_owner_user_id, body.p_order_id, body.p_payment_status],
+      );
+      return res.rows[0]?.result ?? null;
+    }
     default:
       throw new Error(`Unsupported mock RPC: ${fnName}`);
   }
@@ -231,8 +300,8 @@ export async function startMockSupabase(db: PGlite): Promise<MockSupabase> {
 
             const whereClause =
               conditions.length > 0 ? `where ${conditions.join(" and ")}` : "";
-            const result = await db.query<{ id: string; slug: string }>(
-              `select id, slug from public.shops ${whereClause} order by created_at asc`,
+            const result = await db.query(
+              `select id, slug, min_profit_margin_bps, retention_inactive_days, loyalty_enabled, loyalty_points_per_100_inr, loyalty_point_value_paise from public.shops ${whereClause} order by created_at asc`,
               params,
             );
             res.statusCode = 200;
@@ -259,6 +328,133 @@ export async function startMockSupabase(db: PGlite): Promise<MockSupabase> {
             res.setHeader("content-type", "application/json");
             res.end(JSON.stringify(result.rows));
             return;
+          }
+
+          const ALLOWED_TABLES = new Set([
+            "shop_items",
+            "shop_expenses",
+            "demand_requests",
+            "suppliers",
+            "supplier_prices",
+            "customer_loyalty_accounts",
+            "loyalty_rewards",
+            "loyalty_transactions",
+            "ai_coach_snapshots",
+            "orders",
+            "order_lines",
+          ]);
+          const restTablePrefix = "/rest/v1/";
+          if (
+            url.pathname.startsWith(restTablePrefix) &&
+            !url.pathname.startsWith("/rest/v1/rpc/")
+          ) {
+            const tableName = url.pathname.slice(restTablePrefix.length);
+            if (ALLOWED_TABLES.has(tableName)) {
+              const wantsObject = (req.headers.accept ?? "").includes(
+                "application/vnd.pgrst.object+json",
+              );
+              const sendRows = (rows: unknown[], status = 200) => {
+                if (wantsObject) {
+                  if (rows.length === 0) {
+                    res.statusCode = 406;
+                    res.setHeader("content-type", "application/json");
+                    res.end(JSON.stringify({ code: "PGRST116", message: "0 rows" }));
+                    return;
+                  }
+                  res.statusCode = status;
+                  res.setHeader("content-type", "application/json");
+                  res.end(JSON.stringify(rows[0]));
+                  return;
+                }
+                res.statusCode = status;
+                res.setHeader("content-type", "application/json");
+                res.end(JSON.stringify(rows));
+              };
+
+              const buildWhere = () => {
+                const conds: string[] = [];
+                const params: unknown[] = [];
+                for (const [k, v] of url.searchParams.entries()) {
+                  if (k === "select" || k === "order" || k === "limit") continue;
+                  if (!/^[a-z0-9_]+$/.test(k)) continue;
+                  if (v.startsWith("eq.")) {
+                    params.push(v.slice(3));
+                    conds.push(`"${k}" = $${params.length}`);
+                  } else if (v.startsWith("in.(") && v.endsWith(")")) {
+                    const vals = v.slice(4, -1).split(",").filter(Boolean);
+                    params.push(vals);
+                    conds.push(`"${k}"::text = any($${params.length}::text[])`);
+                  }
+                }
+                return {
+                  clause: conds.length > 0 ? `where ${conds.join(" and ")}` : "",
+                  params,
+                };
+              };
+
+              if (req.method === "GET") {
+                const { clause, params } = buildWhere();
+                const orderParam = url.searchParams.get("order");
+                const orderClause = orderParam
+                  ? `order by ${orderParam
+                      .split(",")
+                      .map((part) => {
+                        const [col, dir] = part.split(".");
+                        if (!col || !/^[a-z0-9_]+$/.test(col)) {
+                          throw new Error("Invalid mock order column");
+                        }
+                        return `"${col}" ${dir === "desc" ? "desc" : "asc"}`;
+                      })
+                      .join(", ")}`
+                  : "";
+                const limitParam = Number(url.searchParams.get("limit") ?? "200");
+                const limitClause = Number.isFinite(limitParam) && limitParam > 0 ? `limit ${Math.floor(limitParam)}` : "";
+                const q = await db.query(
+                  `select * from public."${tableName}" ${clause} ${orderClause} ${limitClause}`,
+                  params,
+                );
+                sendRows(q.rows);
+                return;
+              }
+
+              if (req.method === "POST") {
+                const body = raw.length > 0 ? (JSON.parse(raw) as Record<string, unknown>) : {};
+                const keys = Object.keys(body).filter((k) => /^[a-z0-9_]+$/.test(k));
+                const cols = keys.map((k) => `"${k}"`).join(", ");
+                const placeholders = keys.map((_, i) => `$${i + 1}`).join(", ");
+                const values = keys.map((k) => body[k]);
+                const q = await db.query(
+                  `insert into public."${tableName}" (${cols}) values (${placeholders}) returning *`,
+                  values,
+                );
+                sendRows(q.rows, 201);
+                return;
+              }
+
+              if (req.method === "PATCH") {
+                const body = raw.length > 0 ? (JSON.parse(raw) as Record<string, unknown>) : {};
+                const { clause, params } = buildWhere();
+                const keys = Object.keys(body).filter((k) => /^[a-z0-9_]+$/.test(k));
+                const sets = keys.map((k, i) => `"${k}" = $${params.length + i + 1}`).join(", ");
+                const values = [...params, ...keys.map((k) => body[k])];
+                const q = await db.query(
+                  `update public."${tableName}" set ${sets} ${clause} returning *`,
+                  values,
+                );
+                sendRows(q.rows);
+                return;
+              }
+
+              if (req.method === "DELETE") {
+                const { clause, params } = buildWhere();
+                const q = await db.query(
+                  `delete from public."${tableName}" ${clause} returning *`,
+                  params,
+                );
+                sendRows(q.rows);
+                return;
+              }
+            }
           }
 
           if (req.method === "POST" && url.pathname.startsWith("/rest/v1/rpc/")) {

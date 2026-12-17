@@ -3,13 +3,20 @@ import "server-only";
 import { appendFile, mkdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-import type { BatchProductDraft, MenuProposal, ShopMenu } from "@/lib/contracts";
+import type {
+  AiCoachSuggestion,
+  BatchProductDraft,
+  MenuProposal,
+  SellerIntelligencePayload,
+  ShopMenu,
+} from "@/lib/contracts";
 import {
   getAdaptionConfig,
   getAdaptionTimeoutMs,
   getEvidenceLogPath,
 } from "@/lib/env";
 import {
+  parseAiCoachSuggestion,
   parseBatchProductDraft,
   parseMenuProposal,
   parseProductDraft,
@@ -344,6 +351,101 @@ export async function draftCatalogBatch(
   );
 
   const parsed = parseBatchProductDraft(parseJsonContent(completion.content));
+  if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
+
+  return parsed.value;
+}
+
+
+const BUSINESS_COACH_SYSTEM_INSTRUCTIONS = `You are DukaanLive's practical daily business coach for a small local shop owner.
+Given aggregated, factual shop metrics (sales, profit coverage, slow-moving stock, customer demand requests, supplier price comparisons, retention, and upcoming occasions), generate concise, actionable daily advice.
+Reply with ONLY a JSON object of this exact shape:
+{
+  "headline": <string, 1-140 chars>,
+  "dailySummary": <string, 1-500 chars>,
+  "itemsToPromote": [<string, up to 5 items>],
+  "underperformingItems": [<string, up to 5 items>],
+  "operationalActions": [<string, up to 6 items>]
+}
+Rules:
+- Base every suggestion strictly on the provided metrics. Never invent sales, prices, costs, or predictions.
+- If cost data or order history is incomplete, acknowledge that gap directly instead of guessing profits or demand numbers.
+- Keep advice crisp, warm, and immediately actionable for a neighbourhood seller.`;
+
+/**
+ * Generates daily AI Business Coach suggestions grounded in aggregated shop metrics
+ * (never buyer PII). Throws MenuAiUnavailableError if Adaption is unconfigured or fails.
+ */
+export async function generateBusinessCoach(
+  shopName: string,
+  intelligence: Omit<SellerIntelligencePayload, "coach">,
+): Promise<AiCoachSuggestion> {
+  const sanitizedMetrics = {
+    shopName,
+    healthScore: {
+      overallScore: intelligence.healthScore.overallScore,
+      grade: intelligence.healthScore.grade,
+      pillars: intelligence.healthScore.pillars.map((p) => ({
+        label: p.label,
+        score: p.score,
+        maxScore: p.maxScore,
+        status: p.status,
+      })),
+    },
+    profit: {
+      confirmedOrderCount: intelligence.profit.confirmedOrderCount,
+      totalRevenueInr: Number((intelligence.profit.totalRevenuePaise / 100).toFixed(2)),
+      totalExpensesInr: Number((intelligence.profit.totalExpensesPaise / 100).toFixed(2)),
+      netProfitInr:
+        intelligence.profit.netProfitPaise !== null
+          ? Number((intelligence.profit.netProfitPaise / 100).toFixed(2))
+          : null,
+      costCoveragePercent: intelligence.profit.costCoveragePercent,
+      topProducts: intelligence.profit.productProfitability.slice(0, 5).map((p) => ({
+        name: p.name,
+        unitsSold: p.unitsSold,
+        revenueInr: Number((p.revenuePaise / 100).toFixed(2)),
+        marginPercent: p.marginPercent,
+      })),
+    },
+    unsoldStock: intelligence.unsoldStock.items
+      .filter((item) => item.status !== "healthy")
+      .slice(0, 5)
+      .map((item) => ({
+        name: item.name,
+        stock: item.stock,
+        unitsSold30d: item.unitsSold30d,
+        status: item.status,
+      })),
+    topDemandRequests: intelligence.demand.insights
+      .filter((d) => d.openRequests > 0)
+      .slice(0, 5)
+      .map((d) => ({
+        item: d.displayName,
+        openRequests: d.openRequests,
+      })),
+    supplierSavings: intelligence.suppliers.comparisons.slice(0, 3).map((c) => ({
+      product: c.productName,
+      cheapestSupplier: c.cheapestSupplierName,
+      potentialSavingsInr: Number((c.potentialSavingsPaise / 100).toFixed(2)),
+    })),
+    retention: {
+      totalCustomers: intelligence.retention.totalCustomers,
+      repeatCustomers: intelligence.retention.repeatCustomers,
+      decliningCount: intelligence.retention.decliningCount,
+      inactiveCount: intelligence.retention.inactiveCount,
+      hasSufficientData: intelligence.retention.hasSufficientData,
+    },
+    upcomingFestival: intelligence.festival.upcomingFestivals[0] ?? null,
+    hasSufficientFestivalHistory: intelligence.festival.hasSufficientHistory,
+  };
+
+  const completion = await requestCompletion(
+    BUSINESS_COACH_SYSTEM_INSTRUCTIONS,
+    JSON.stringify(sanitizedMetrics),
+  );
+
+  const parsed = parseAiCoachSuggestion(parseJsonContent(completion.content));
   if (!parsed.ok) throw new MenuAiUnavailableError("menu_ai_invalid");
 
   return parsed.value;

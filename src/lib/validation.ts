@@ -4,10 +4,13 @@
  */
 
 import type {
+  AiCoachSuggestion,
   BatchProductDraft,
   BatchProductDraftItem,
+  BiSettingsUpdate,
   CartLine,
   CatalogUpdateInput,
+  DemandRequestStatus,
   DietaryTag,
   FulfillmentType,
   MenuChange,
@@ -16,6 +19,7 @@ import type {
   OrderRequest,
   PaymentMethod,
   PaymentStatus,
+  ShopExpenseInput,
   ShopMenu,
   ShopSettingsUpdate,
 } from "./contracts";
@@ -73,6 +77,8 @@ const MENU_CHANGE_KEYS = new Set(["itemId", "pricePaise", "stock", "soldOut"]);
 const CATALOG_CHANGE_KEYS = new Set([
   "itemId",
   "pricePaise",
+  "costPricePaise",
+  "minMarginBps",
   "stock",
   "soldOut",
   "name",
@@ -353,6 +359,13 @@ export function parseNewProductInput(value: unknown): ParseResult<NewProductInpu
     result.imageUrl = imageUrl;
   }
 
+  if (value.costPricePaise !== undefined && value.costPricePaise !== null) {
+    if (!isIntInRange(value.costPricePaise, 0, MAX_PRICE_PAISE)) {
+      return { ok: false, error: "cost_price_invalid" };
+    }
+    result.costPricePaise = value.costPricePaise;
+  }
+
   return { ok: true, value: result };
 }
 
@@ -620,6 +633,26 @@ export function parseOrderRequest(value: unknown): ParseResult<OrderRequest> {
     }
   }
 
+  if (value.loyaltyRewardId !== undefined && value.loyaltyRewardId !== null) {
+    if (!isUuid(value.loyaltyRewardId)) {
+      return { ok: false, error: "loyalty_reward_invalid" };
+    }
+    result.loyaltyRewardId = value.loyaltyRewardId;
+  }
+
+  if (value.redeemPoints !== undefined && value.redeemPoints !== null) {
+    if (!isIntInRange(value.redeemPoints, 0, 100_000)) {
+      return { ok: false, error: "loyalty_points_invalid" };
+    }
+    if (value.redeemPoints > 0) {
+      result.redeemPoints = value.redeemPoints;
+    }
+  }
+
+  if (result.loyaltyRewardId && result.redeemPoints && result.redeemPoints > 0) {
+    return { ok: false, error: "loyalty_redemption_conflict" };
+  }
+
   return { ok: true, value: result };
 }
 
@@ -657,6 +690,26 @@ function parseMenuChange(value: unknown): ParseResult<MenuChange> {
       return { ok: false, error: "change_price_invalid" };
     }
     change.pricePaise = value.pricePaise;
+    fields += 1;
+  }
+  if ("costPricePaise" in value) {
+    if (value.costPricePaise === null) {
+      change.costPricePaise = null;
+    } else if (isIntInRange(value.costPricePaise, 0, MAX_PRICE_PAISE)) {
+      change.costPricePaise = value.costPricePaise;
+    } else {
+      return { ok: false, error: "cost_price_invalid" };
+    }
+    fields += 1;
+  }
+  if ("minMarginBps" in value) {
+    if (value.minMarginBps === null) {
+      change.minMarginBps = null;
+    } else if (isIntInRange(value.minMarginBps, 0, 9000)) {
+      change.minMarginBps = value.minMarginBps;
+    } else {
+      return { ok: false, error: "margin_invalid" };
+    }
     fields += 1;
   }
   if ("stock" in value) {
@@ -796,6 +849,26 @@ function parseCatalogChange(value: unknown): ParseResult<MenuChange> {
       return { ok: false, error: "change_price_invalid" };
     }
     change.pricePaise = value.pricePaise;
+    fields += 1;
+  }
+  if ("costPricePaise" in value) {
+    if (value.costPricePaise === null) {
+      change.costPricePaise = null;
+    } else if (isIntInRange(value.costPricePaise, 0, MAX_PRICE_PAISE)) {
+      change.costPricePaise = value.costPricePaise;
+    } else {
+      return { ok: false, error: "cost_price_invalid" };
+    }
+    fields += 1;
+  }
+  if ("minMarginBps" in value) {
+    if (value.minMarginBps === null) {
+      change.minMarginBps = null;
+    } else if (isIntInRange(value.minMarginBps, 0, 9000)) {
+      change.minMarginBps = value.minMarginBps;
+    } else {
+      return { ok: false, error: "margin_invalid" };
+    }
     fields += 1;
   }
   if ("stock" in value) {
@@ -973,5 +1046,377 @@ export function canonicalOrderRequestJson(request: OrderRequest): string {
   if (request.buyerPhone !== undefined) {
     payload.buyerPhone = request.buyerPhone;
   }
+  if (request.loyaltyRewardId !== undefined) {
+    payload.loyaltyRewardId = request.loyaltyRewardId;
+  }
+  if (request.redeemPoints !== undefined) {
+    payload.redeemPoints = request.redeemPoints;
+  }
   return JSON.stringify(payload);
+}
+
+
+// ---------------------------------------------------------------------------
+// Business Intelligence & Loyalty validators
+// ---------------------------------------------------------------------------
+
+export const MAX_EXPENSE_AMOUNT_PAISE = 10_000_000;
+export const MAX_SUPPLIER_PRICE_PAISE = 10_000_000;
+
+export function normalizeLookupKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+const BI_SETTINGS_KEYS = new Set([
+  "minProfitMarginBps",
+  "retentionInactiveDays",
+  "loyaltyEnabled",
+  "loyaltyPointsPer100Inr",
+  "loyaltyPointValuePaise",
+]);
+
+export function parseBiSettingsUpdate(value: unknown): ParseResult<BiSettingsUpdate> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  for (const key of Object.keys(value)) {
+    if (!BI_SETTINGS_KEYS.has(key)) {
+      return { ok: false, error: "settings_unknown_field" };
+    }
+  }
+
+  const update: BiSettingsUpdate = {};
+  let fields = 0;
+
+  if ("minProfitMarginBps" in value) {
+    if (!isIntInRange(value.minProfitMarginBps, 0, 9000)) {
+      return { ok: false, error: "margin_invalid" };
+    }
+    update.minProfitMarginBps = value.minProfitMarginBps;
+    fields += 1;
+  }
+
+  if ("retentionInactiveDays" in value) {
+    if (!isIntInRange(value.retentionInactiveDays, 1, 365)) {
+      return { ok: false, error: "inactive_days_invalid" };
+    }
+    update.retentionInactiveDays = value.retentionInactiveDays;
+    fields += 1;
+  }
+
+  if ("loyaltyEnabled" in value) {
+    if (typeof value.loyaltyEnabled !== "boolean") {
+      return { ok: false, error: "loyalty_enabled_invalid" };
+    }
+    update.loyaltyEnabled = value.loyaltyEnabled;
+    fields += 1;
+  }
+
+  if ("loyaltyPointsPer100Inr" in value) {
+    if (!isIntInRange(value.loyaltyPointsPer100Inr, 0, 100)) {
+      return { ok: false, error: "loyalty_rate_invalid" };
+    }
+    update.loyaltyPointsPer100Inr = value.loyaltyPointsPer100Inr;
+    fields += 1;
+  }
+
+  if ("loyaltyPointValuePaise" in value) {
+    if (!isIntInRange(value.loyaltyPointValuePaise, 10, 10_000)) {
+      return { ok: false, error: "loyalty_value_invalid" };
+    }
+    update.loyaltyPointValuePaise = value.loyaltyPointValuePaise;
+    fields += 1;
+  }
+
+  if (fields === 0) return { ok: false, error: "settings_empty" };
+  return { ok: true, value: update };
+}
+
+export function parseExpenseInput(value: unknown): ParseResult<ShopExpenseInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  const title = trimmedString(value.title, 1, 80);
+  if (!title) return { ok: false, error: "expense_title_invalid" };
+
+  let category = "General";
+  if (value.category !== undefined && value.category !== null) {
+    const parsedCat = trimmedString(value.category, 1, 40);
+    if (!parsedCat) return { ok: false, error: "expense_category_invalid" };
+    category = parsedCat;
+  }
+
+  if (!isIntInRange(value.amountPaise, 1, MAX_EXPENSE_AMOUNT_PAISE)) {
+    return { ok: false, error: "expense_amount_invalid" };
+  }
+
+  let incurredOn = new Date().toISOString().slice(0, 10);
+  if (value.incurredOn !== undefined && value.incurredOn !== null) {
+    if (
+      typeof value.incurredOn !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(value.incurredOn.trim())
+    ) {
+      return { ok: false, error: "expense_date_invalid" };
+    }
+    incurredOn = value.incurredOn.trim();
+  }
+
+  let notes = "";
+  if (value.notes !== undefined && value.notes !== null) {
+    if (typeof value.notes !== "string" || value.notes.trim().length > 240) {
+      return { ok: false, error: "expense_notes_invalid" };
+    }
+    notes = value.notes.trim();
+  }
+
+  return {
+    ok: true,
+    value: {
+      title,
+      category,
+      amountPaise: value.amountPaise,
+      incurredOn,
+      notes,
+    },
+  };
+}
+
+export type DemandRequestInput = {
+  itemName: string;
+  buyerNote: string;
+  buyerPhone: string;
+};
+
+export function parseDemandRequestInput(value: unknown): ParseResult<DemandRequestInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+
+  const itemName = trimmedString(value.itemName, 1, 80);
+  if (!itemName) return { ok: false, error: "item_name_invalid" };
+
+  let buyerNote = "";
+  if (value.buyerNote !== undefined && value.buyerNote !== null) {
+    if (typeof value.buyerNote !== "string" || value.buyerNote.trim().length > 200) {
+      return { ok: false, error: "buyer_note_invalid" };
+    }
+    buyerNote = value.buyerNote.trim();
+  }
+
+  let buyerPhone = "";
+  if (value.buyerPhone !== undefined && value.buyerPhone !== null) {
+    if (typeof value.buyerPhone !== "string") {
+      return { ok: false, error: "buyer_phone_invalid" };
+    }
+    const normalized = normalizePhone(value.buyerPhone);
+    if (normalized.length > 0) {
+      if (!isE164Phone(normalized)) {
+        return { ok: false, error: "buyer_phone_invalid" };
+      }
+      buyerPhone = normalized;
+    }
+  }
+
+  return { ok: true, value: { itemName, buyerNote, buyerPhone } };
+}
+
+export function parseDemandStatusPatch(
+  value: unknown,
+): ParseResult<{ normalizedName: string; status: DemandRequestStatus }> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+  const normalizedName = trimmedString(value.normalizedName, 1, 80);
+  if (!normalizedName) return { ok: false, error: "item_name_invalid" };
+  if (
+    value.status !== "open" &&
+    value.status !== "stocked" &&
+    value.status !== "dismissed"
+  ) {
+    return { ok: false, error: "demand_status_invalid" };
+  }
+  return {
+    ok: true,
+    value: { normalizedName: normalizeLookupKey(normalizedName), status: value.status },
+  };
+}
+
+export type SupplierInput = {
+  name: string;
+  phone: string;
+  notes: string;
+};
+
+export function parseSupplierInput(value: unknown): ParseResult<SupplierInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+  const name = trimmedString(value.name, 1, 80);
+  if (!name) return { ok: false, error: "supplier_name_invalid" };
+
+  let phone = "";
+  if (value.phone !== undefined && value.phone !== null) {
+    if (typeof value.phone !== "string") {
+      return { ok: false, error: "phone_invalid" };
+    }
+    const normalized = normalizePhone(value.phone);
+    if (normalized.length > 0) {
+      if (!isE164Phone(normalized)) {
+        return { ok: false, error: "phone_invalid" };
+      }
+      phone = normalized;
+    }
+  }
+
+  let notes = "";
+  if (value.notes !== undefined && value.notes !== null) {
+    if (typeof value.notes !== "string" || value.notes.trim().length > 200) {
+      return { ok: false, error: "supplier_notes_invalid" };
+    }
+    notes = value.notes.trim();
+  }
+
+  return { ok: true, value: { name, phone, notes } };
+}
+
+export type SupplierPriceInput = {
+  supplierId: string;
+  itemId: string | null;
+  productName: string;
+  unitPricePaise: number;
+  unitLabel: string;
+  notes: string;
+};
+
+export function parseSupplierPriceInput(
+  value: unknown,
+): ParseResult<SupplierPriceInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+  if (!isUuid(value.supplierId)) {
+    return { ok: false, error: "supplier_id_invalid" };
+  }
+
+  let itemId: string | null = null;
+  if (value.itemId !== undefined && value.itemId !== null && value.itemId !== "") {
+    if (!isShopSlug(value.itemId)) {
+      return { ok: false, error: "item_id_invalid" };
+    }
+    itemId = value.itemId;
+  }
+
+  const productName = trimmedString(value.productName, 1, 80);
+  if (!productName) return { ok: false, error: "product_name_invalid" };
+
+  if (!isIntInRange(value.unitPricePaise, 1, MAX_SUPPLIER_PRICE_PAISE)) {
+    return { ok: false, error: "supplier_price_invalid" };
+  }
+
+  let unitLabel = "unit";
+  if (value.unitLabel !== undefined && value.unitLabel !== null) {
+    const parsedLabel = trimmedString(value.unitLabel, 1, 24);
+    if (!parsedLabel) return { ok: false, error: "unit_label_invalid" };
+    unitLabel = parsedLabel;
+  }
+
+  let notes = "";
+  if (value.notes !== undefined && value.notes !== null) {
+    if (typeof value.notes !== "string" || value.notes.trim().length > 160) {
+      return { ok: false, error: "supplier_notes_invalid" };
+    }
+    notes = value.notes.trim();
+  }
+
+  return {
+    ok: true,
+    value: {
+      supplierId: value.supplierId,
+      itemId,
+      productName,
+      unitPricePaise: value.unitPricePaise,
+      unitLabel,
+      notes,
+    },
+  };
+}
+
+export type LoyaltyRewardInput = {
+  title: string;
+  description: string;
+  pointsCost: number;
+  discountPaise: number;
+  minOrderPaise: number;
+};
+
+export function parseLoyaltyRewardInput(
+  value: unknown,
+): ParseResult<LoyaltyRewardInput> {
+  if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
+  const title = trimmedString(value.title, 1, 80);
+  if (!title) return { ok: false, error: "reward_title_invalid" };
+
+  let description = "";
+  if (value.description !== undefined && value.description !== null) {
+    if (typeof value.description !== "string" || value.description.trim().length > 200) {
+      return { ok: false, error: "reward_description_invalid" };
+    }
+    description = value.description.trim();
+  }
+
+  if (!isIntInRange(value.pointsCost, 1, 100_000)) {
+    return { ok: false, error: "reward_points_invalid" };
+  }
+  if (!isIntInRange(value.discountPaise, 100, 100_000)) {
+    return { ok: false, error: "reward_discount_invalid" };
+  }
+
+  let minOrderPaise = 0;
+  if (value.minOrderPaise !== undefined && value.minOrderPaise !== null) {
+    if (!isIntInRange(value.minOrderPaise, 0, MAX_PRICE_PAISE)) {
+      return { ok: false, error: "reward_min_order_invalid" };
+    }
+    minOrderPaise = value.minOrderPaise;
+  }
+
+  return {
+    ok: true,
+    value: {
+      title,
+      description,
+      pointsCost: value.pointsCost,
+      discountPaise: value.discountPaise,
+      minOrderPaise,
+    },
+  };
+}
+
+export function parseAiCoachSuggestion(
+  value: unknown,
+): ParseResult<AiCoachSuggestion> {
+  if (!isRecord(value)) return { ok: false, error: "coach_invalid" };
+
+  const headline = trimmedString(value.headline, 1, 140);
+  const dailySummary = trimmedString(value.dailySummary, 1, 500);
+  if (!headline || !dailySummary) return { ok: false, error: "coach_invalid" };
+
+  const parseList = (raw: unknown, maxLen: number): string[] | null => {
+    if (!Array.isArray(raw) || raw.length > maxLen) return null;
+    const items: string[] = [];
+    for (const entry of raw) {
+      const s = trimmedString(entry, 1, 200);
+      if (!s) return null;
+      items.push(s);
+    }
+    return items;
+  };
+
+  const itemsToPromote = parseList(value.itemsToPromote, 5);
+  const underperformingItems = parseList(value.underperformingItems, 5);
+  const operationalActions = parseList(value.operationalActions, 6);
+
+  if (!itemsToPromote || !underperformingItems || !operationalActions) {
+    return { ok: false, error: "coach_invalid" };
+  }
+
+  return {
+    ok: true,
+    value: {
+      headline,
+      dailySummary,
+      itemsToPromote,
+      underperformingItems,
+      operationalActions,
+    },
+  };
 }

@@ -19,6 +19,7 @@ import { Checkout } from "@/features/checkout/Checkout";
 import type { ShopMenu } from "@/lib/contracts";
 
 import { BasketSummary, CartBar } from "./CartBar";
+import { DemandRequestCard } from "./DemandRequestCard";
 import { DishRow } from "./DishRow";
 import { fetchShopMenu } from "./storefrontApi";
 import { ShopBanner, StorefrontTopBar } from "./StorefrontHeader";
@@ -637,6 +638,13 @@ export function Storefront({ shopSlug }: { shopSlug: string }): ReactElement {
                   ))}
                 </ul>
               )}
+
+              <DemandRequestCard
+                shopSlug={shopSlug}
+                initialQuery={
+                  filteredItems.length === 0 ? searchQuery.trim() : ""
+                }
+              />
             </section>
           </div>
 

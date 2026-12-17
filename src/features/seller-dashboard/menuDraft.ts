@@ -91,9 +91,30 @@ export function dietaryLabel(dietary: DietaryTag): string {
   }
 }
 
+export function parseOptionalCostPaise(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false } {
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return { ok: false };
+  const [wholePart, fracPart = ""] = trimmed.split(".");
+  if (wholePart === undefined) return { ok: false };
+  const whole = Number.parseInt(wholePart, 10);
+  const paise = Number.parseInt(fracPart.padEnd(2, "0"), 10);
+  const totalPaise = whole * 100 + paise;
+  if (!Number.isInteger(totalPaise) || totalPaise < 0 || totalPaise > MAX_PRICE_PAISE) {
+    return { ok: false };
+  }
+  return { ok: true, value: totalPaise };
+}
+
 export function createItemDraft(item: ShopItem): MenuItemDraft {
   return {
     priceInput: formatRupeesInput(item.pricePaise),
+    costPriceInput:
+      typeof item.costPricePaise === "number"
+        ? formatRupeesInput(item.costPricePaise)
+        : "",
     stockInput: String(item.stock),
     soldOut: item.soldOut,
     nameInput: item.name,
@@ -175,11 +196,13 @@ export function reconcileDrafts(
 
     const freshPrev = createItemDraft(prevItem);
     const priceDirty = prevDraft.priceInput !== freshPrev.priceInput;
+    const costDirty = prevDraft.costPriceInput !== freshPrev.costPriceInput;
     const stockDirty = prevDraft.stockInput !== freshPrev.stockInput;
     const soldOutDirty = prevDraft.soldOut !== freshPrev.soldOut;
 
     nextDrafts[nextItem.id] = {
       priceInput: priceDirty ? prevDraft.priceInput : freshNext.priceInput,
+      costPriceInput: costDirty ? prevDraft.costPriceInput : freshNext.costPriceInput,
       stockInput: stockDirty ? prevDraft.stockInput : freshNext.stockInput,
       soldOut: soldOutDirty ? prevDraft.soldOut : freshNext.soldOut,
       nameInput:
@@ -305,6 +328,12 @@ export function evaluateDrafts(
       hasErrors = true;
     }
 
+    const parsedCost = parseOptionalCostPaise(draft.costPriceInput);
+    if (!parsedCost.ok) {
+      errors.costPrice = `Enter ₹0–₹${(MAX_PRICE_PAISE / 100).toLocaleString("en-IN")} or leave blank.`;
+      hasErrors = true;
+    }
+
     const parsedStock = parseStockInput(draft.stockInput);
     if (parsedStock === null) {
       errors.stock = `Enter a whole number from 0 to ${MAX_STOCK.toLocaleString("en-IN")}.`;
@@ -337,6 +366,7 @@ export function evaluateDrafts(
 
     if (
       errors.price ||
+      errors.costPrice ||
       errors.stock ||
       errors.name ||
       errors.description ||
@@ -407,6 +437,18 @@ export function evaluateDrafts(
       itemProposalCount += 1;
       itemCatalogCount += 1;
       details.push(`Price ${formatPaise(item.pricePaise)} → ${formatPaise(parsedPrice)}`);
+    }
+
+    const baseCost = typeof item.costPricePaise === "number" ? item.costPricePaise : null;
+    if (parsedCost.ok && parsedCost.value !== baseCost) {
+      catalogChange.costPricePaise = parsedCost.value;
+      itemCatalogCount += 1;
+      hasMetadataChanges = true;
+      details.push(
+        parsedCost.value !== null
+          ? `Cost → ${formatPaise(parsedCost.value)}`
+          : "Cost cleared",
+      );
     }
 
     if (parsedStock !== null && parsedStock !== item.stock) {
@@ -501,7 +543,19 @@ export function applyProposalToMenuFixture(
     return {
       ...item,
       pricePaise: change.pricePaise ?? item.pricePaise,
+      costPricePaise:
+        change.costPricePaise !== undefined
+          ? change.costPricePaise
+          : item.costPricePaise,
+      minMarginBps:
+        change.minMarginBps !== undefined
+          ? change.minMarginBps
+          : item.minMarginBps,
       stock: change.stock ?? item.stock,
+      lastRestockedAt:
+        change.stock !== undefined && change.stock > item.stock
+          ? new Date().toISOString()
+          : item.lastRestockedAt,
       soldOut: change.soldOut ?? item.soldOut,
     };
   });
@@ -546,7 +600,19 @@ export function applyCatalogUpdateToMenuFixture(
       name: change.name ?? item.name,
       description: change.description ?? item.description,
       pricePaise: change.pricePaise ?? item.pricePaise,
+      costPricePaise:
+        change.costPricePaise !== undefined
+          ? change.costPricePaise
+          : item.costPricePaise,
+      minMarginBps:
+        change.minMarginBps !== undefined
+          ? change.minMarginBps
+          : item.minMarginBps,
       stock: change.stock ?? item.stock,
+      lastRestockedAt:
+        change.stock !== undefined && change.stock > item.stock
+          ? new Date().toISOString()
+          : item.lastRestockedAt,
       soldOut: change.soldOut ?? item.soldOut,
       category: change.category !== undefined ? change.category : item.category,
       dietary: change.dietary ?? item.dietary,
@@ -613,6 +679,9 @@ export function addProductToMenuFixture(
     name: input.name.trim(),
     description: input.description.trim(),
     pricePaise: input.pricePaise,
+    ...(typeof input.costPricePaise === "number"
+      ? { costPricePaise: input.costPricePaise }
+      : {}),
     stock: input.stock,
     soldOut: input.stock === 0,
     category: input.category?.trim() ?? "",
@@ -620,6 +689,8 @@ export function addProductToMenuFixture(
     imageUrl: input.imageUrl?.trim() ?? "",
     archived: false,
     position: menu.items.length,
+    createdAt: new Date().toISOString(),
+    ...(input.stock > 0 ? { lastRestockedAt: new Date().toISOString() } : {}),
   };
 
   const items = [...menu.items, nextItem];

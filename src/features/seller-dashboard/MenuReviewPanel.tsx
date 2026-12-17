@@ -31,6 +31,7 @@ import { compressImageFileToDataUri } from "./imageUpload";
 import {
   createItemDraft,
   dietaryLabel,
+  formatRupeesInput,
   parseRupeesToPaise,
   parseStockInput,
 } from "./menuDraft";
@@ -151,6 +152,7 @@ function MenuItemEditorCard({
   onReset: () => void;
 }) {
   const priceId = useId();
+  const costPriceId = useId();
   const stockId = useId();
   const nameId = useId();
   const descId = useId();
@@ -166,13 +168,18 @@ function MenuItemEditorCard({
   const priceChanged = parsedPrice !== null && parsedPrice !== item.pricePaise;
   const stockChanged = parsedStock !== null && parsedStock !== item.stock;
   const soldOutChanged = draft.soldOut !== item.soldOut;
+  const baseCostStr =
+    typeof item.costPricePaise === "number"
+      ? formatRupeesInput(item.costPricePaise)
+      : "";
   const metadataChanged =
     draft.nameInput.trim() !== item.name ||
     draft.descriptionInput.trim() !== item.description ||
     draft.categoryInput.trim() !== (item.category ?? "") ||
     draft.dietary !== (item.dietary ?? "veg") ||
     draft.imageUrlInput.trim() !== (item.imageUrl ?? "") ||
-    draft.archived !== (item.archived ?? false);
+    draft.archived !== (item.archived ?? false) ||
+    draft.costPriceInput.trim() !== baseCostStr;
 
   const hasChanges = priceChanged || stockChanged || soldOutChanged || metadataChanged;
 
@@ -343,6 +350,38 @@ function MenuItemEditorCard({
               {errors.price}
             </p>
           ) : null}
+
+          <div className="mt-2.5">
+            <label
+              htmlFor={costPriceId}
+              className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#68412D]"
+            >
+              Purchase cost (₹) · seller-only
+            </label>
+            <div className="mt-1 flex items-center rounded-xl border border-[#E8D5B9] bg-[#FFF6E9]/80 focus-within:border-[#C58B45]">
+              <span className="pl-3 text-xs font-semibold text-[#68412D]" aria-hidden="true">
+                ₹
+              </span>
+              <input
+                id={costPriceId}
+                type="text"
+                inputMode="decimal"
+                placeholder="Not set"
+                value={draft.costPriceInput}
+                disabled={disabled}
+                onChange={(event) =>
+                  onUpdate({ costPriceInput: event.target.value })
+                }
+                aria-invalid={Boolean(errors?.costPrice)}
+                className="min-h-9 w-full bg-transparent px-2 py-1 text-xs font-semibold tabular-nums text-[#30180F] focus:outline-none disabled:opacity-60"
+              />
+            </div>
+            {errors?.costPrice ? (
+              <p className="mt-1 text-xs font-medium text-[#C47756]">
+                {errors.costPrice}
+              </p>
+            ) : null}
+          </div>
         </div>
 
         <div>

@@ -32,7 +32,8 @@ export function OrderReceiptView({
   const shortOrderId = formatShortOrderId(receipt.orderId);
   const shopName = formatShopTitle(shopSlug);
   const totalDiffersFromEstimate =
-    receipt.totalPaise !== estimatedSubtotalPaise && estimatedSubtotalPaise > 0;
+    receipt.totalPaise + (receipt.loyaltyDiscountPaise ?? 0) !==
+      estimatedSubtotalPaise && estimatedSubtotalPaise > 0;
   const fulfillmentType = receipt.fulfillmentType ?? snapshot.fulfillmentType ?? "delivery";
   const pickupSlot = receipt.pickupSlot ?? snapshot.pickupSlot;
   const buyerNote = receipt.buyerNote ?? snapshot.buyerNote;
@@ -321,6 +322,17 @@ export function OrderReceiptView({
               </li>
             ))}
           </ul>
+
+          {receipt.loyaltyDiscountPaise && receipt.loyaltyDiscountPaise > 0 ? (
+            <div className="mt-4 flex items-center justify-between rounded-xl border border-[#c7dbce] bg-[#eef5f0] px-3.5 py-2.5 text-xs font-semibold text-[#12402b]">
+              <span>
+                Loyalty reward redeemed ({receipt.loyaltyPointsRedeemed ?? 0} pts)
+              </span>
+              <span className="tabular-nums">
+                −{formatPaise(receipt.loyaltyDiscountPaise)}
+              </span>
+            </div>
+          ) : null}
 
           <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">
             <div>

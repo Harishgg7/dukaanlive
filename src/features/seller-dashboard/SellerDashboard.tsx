@@ -5,20 +5,39 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { signOutAction } from "@/app/seller/sign-in/actions";
 import type {
+  AiCoachSnapshot,
+  BiSettings,
+  BiSettingsUpdate,
+  DemandRequestStatus,
+  LoyaltyReward,
   MenuProposal,
   MenuTemplate,
   PaymentStatus,
+  SellerIntelligencePayload,
   SellerOrder,
   SellerShop,
+  ShopExpense,
+  ShopExpenseInput,
   ShopMenu,
   ShopSettings,
   ShopSettingsUpdate,
+  SupplierPriceEntry,
+  SupplierRecord,
 } from "@/lib/contracts";
 import {
   getFixtureMenuTemplates,
   getFixtureSellerShop,
   getFixtureShopSettings,
 } from "@/lib/fixtures";
+import {
+  buildRuleBasedCoachSuggestion,
+  computeSellerIntelligence,
+} from "@/lib/intelligence";
+import type {
+  LoyaltyRewardInput,
+  SupplierInput,
+  SupplierPriceInput,
+} from "@/lib/validation";
 
 import {
   fetchSellerShop,
@@ -29,6 +48,21 @@ import {
   updateShopCatalog,
 } from "./api";
 import {
+  createLoyaltyRewardApi,
+  createShopExpenseApi,
+  createSupplierApi,
+  deleteShopExpenseApi,
+  fetchSellerIntelligence,
+  generateAiCoachApi,
+  patchBiSettingsApi,
+  patchDemandStatusApi,
+  recordSupplierPriceApi,
+  toggleLoyaltyRewardApi,
+} from "./biApi";
+import { CostsSuppliersPanel } from "./CostsSuppliersPanel";
+import { CustomersGrowthPanel } from "./CustomersGrowthPanel";
+import { InsightsPanel } from "./InsightsPanel";
+import {
   applyCatalogUpdateToMenuFixture,
   applyOrderPatchToFixture,
   applyProposalToDrafts,
@@ -36,6 +70,7 @@ import {
   createInitialDrafts,
   createItemDraft,
   evaluateDrafts,
+  formatRupeesInput,
   reconcileDrafts,
 } from "./menuDraft";
 import { MenuReviewPanel } from "./MenuReviewPanel";
@@ -99,6 +134,29 @@ export function SellerDashboard() {
   const [orderErrors, setOrderErrors] = useState<
     Record<string, string | undefined>
   >({});
+
+  const [intelligence, setIntelligence] =
+    useState<SellerIntelligencePayload | null>(null);
+  const [biLoading, setBiLoading] = useState(false);
+  const [biError, setBiError] = useState<string | null>(null);
+  const [biBusy, setBiBusy] = useState(false);
+  const [generatingCoach, setGeneratingCoach] = useState(false);
+
+  // Fixture-mode local BI state (never used in live mode)
+  const [fixtureBiSettings, setFixtureBiSettings] = useState<BiSettings>({
+    minProfitMarginBps: 1500,
+    retentionInactiveDays: 14,
+    loyaltyEnabled: true,
+    loyaltyPointsPer100Inr: 5,
+    loyaltyPointValuePaise: 100,
+  });
+  const [fixtureExpenses, setFixtureExpenses] = useState<ShopExpense[]>([]);
+  const [fixtureSuppliers, setFixtureSuppliers] = useState<SupplierRecord[]>([]);
+  const [fixtureSupplierPrices, setFixtureSupplierPrices] = useState<
+    SupplierPriceEntry[]
+  >([]);
+  const [fixtureRewards, setFixtureRewards] = useState<LoyaltyReward[]>([]);
+  const [fixtureCoach, setFixtureCoach] = useState<AiCoachSnapshot | null>(null);
 
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
@@ -217,6 +275,70 @@ export function SellerDashboard() {
   useEffect(() => {
     void loadShop();
   }, [loadShop]);
+
+  const loadIntelligence = useCallback(async () => {
+    if (!shop) return;
+    if (mode === "fixture") {
+      const computed = computeSellerIntelligence({
+        items: shop.menu.items,
+        orders: shop.orders,
+        expenses: fixtureExpenses,
+        demandRequests: [],
+        suppliers: fixtureSuppliers,
+        supplierPrices: fixtureSupplierPrices,
+        loyalty: {
+          settings: {
+            loyaltyEnabled: fixtureBiSettings.loyaltyEnabled,
+            loyaltyPointsPer100Inr: fixtureBiSettings.loyaltyPointsPer100Inr,
+            loyaltyPointValuePaise: fixtureBiSettings.loyaltyPointValuePaise,
+          },
+          totalPointsOutstanding: 0,
+          accounts: [],
+          rewards: fixtureRewards,
+          transactions: [],
+        },
+        biSettings: fixtureBiSettings,
+        coach: fixtureCoach,
+        isSampleData: true,
+      });
+      setIntelligence(computed);
+      return;
+    }
+
+    if (mode !== "live") return;
+    setBiLoading(true);
+    setBiError(null);
+    const result = await fetchSellerIntelligence(shop.menu.slug);
+    if (result.kind === "ok") {
+      setIntelligence(result.data);
+    } else if (result.kind === "unauthenticated") {
+      setMode("unauthenticated");
+    } else {
+      setBiError(sellerResultMessage(result));
+    }
+    setBiLoading(false);
+  }, [
+    shop,
+    mode,
+    fixtureExpenses,
+    fixtureSuppliers,
+    fixtureSupplierPrices,
+    fixtureRewards,
+    fixtureBiSettings,
+    fixtureCoach,
+  ]);
+
+  useEffect(() => {
+    if (
+      shop &&
+      (mode === "fixture" ||
+        activeTab === "insights" ||
+        activeTab === "customers" ||
+        activeTab === "supply")
+    ) {
+      void loadIntelligence();
+    }
+  }, [shop, mode, activeTab, loadIntelligence]);
 
   const handlePolledOrders = useCallback((orders: SellerOrder[]) => {
     // Orders only: the menu and every unsaved draft stay exactly as they are.
@@ -437,6 +559,268 @@ export function SellerDashboard() {
 
   function handleTemplatesChange(templates: MenuTemplate[]) {
     setShop((previous) => (previous ? { ...previous, templates } : previous));
+  }
+
+  async function handleGenerateCoach() {
+    if (!shop) return;
+    setGeneratingCoach(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      const base = computeSellerIntelligence({
+        items: shop.menu.items,
+        orders: shop.orders,
+        expenses: fixtureExpenses,
+        demandRequests: [],
+        suppliers: fixtureSuppliers,
+        supplierPrices: fixtureSupplierPrices,
+        loyalty: {
+          settings: {
+            loyaltyEnabled: fixtureBiSettings.loyaltyEnabled,
+            loyaltyPointsPer100Inr: fixtureBiSettings.loyaltyPointsPer100Inr,
+            loyaltyPointValuePaise: fixtureBiSettings.loyaltyPointValuePaise,
+          },
+          totalPointsOutstanding: 0,
+          accounts: [],
+          rewards: fixtureRewards,
+          transactions: [],
+        },
+        biSettings: fixtureBiSettings,
+        coach: null,
+        isSampleData: true,
+      });
+      setFixtureCoach({
+        id: "fixture-coach",
+        source: "rule_based",
+        createdAt: new Date().toISOString(),
+        aiUnavailableReason: "fixture_mode",
+        payload: buildRuleBasedCoachSuggestion(base),
+      });
+      setGeneratingCoach(false);
+      return;
+    }
+
+    const res = await generateAiCoachApi(shop.menu.slug);
+    if (res.kind === "ok") {
+      setIntelligence((prev) =>
+        prev ? { ...prev, coach: res.data.snapshot } : prev,
+      );
+    } else if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
+    } else {
+      setBiError(sellerResultMessage(res));
+    }
+    setGeneratingCoach(false);
+  }
+
+  async function handleUpdateBiSettings(patch: BiSettingsUpdate) {
+    if (!shop) return;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureBiSettings((prev) => ({ ...prev, ...patch }));
+      setBiBusy(false);
+      return;
+    }
+    const res = await patchBiSettingsApi(shop.menu.slug, patch);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+    } else {
+      setBiError(sellerResultMessage(res));
+    }
+    setBiBusy(false);
+  }
+
+  function handleApplyDiscountDraft(itemId: string, newPricePaise: number) {
+    handleUpdateItemDraft(itemId, {
+      priceInput: formatRupeesInput(newPricePaise),
+      hasProposalPrice: true,
+    });
+    setProposalNotice(
+      "Loaded margin-safe discount price into your Menu draft. Review and press Publish to apply.",
+    );
+  }
+
+  async function handleCreateExpense(input: ShopExpenseInput): Promise<boolean> {
+    if (!shop) return false;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureExpenses((prev) => [
+        {
+          id: `exp-${Date.now()}`,
+          title: input.title,
+          category: input.category,
+          amountPaise: input.amountPaise,
+          incurredOn: input.incurredOn,
+          notes: input.notes ?? "",
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      setBiBusy(false);
+      return true;
+    }
+    const res = await createShopExpenseApi(shop.menu.slug, input);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+      return true;
+    }
+    setBiError(sellerResultMessage(res));
+    return false;
+  }
+
+  async function handleDeleteExpense(expenseId: string) {
+    if (!shop) return;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+      setBiBusy(false);
+      return;
+    }
+    const res = await deleteShopExpenseApi(shop.menu.slug, expenseId);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+    } else {
+      setBiError(sellerResultMessage(res));
+    }
+  }
+
+  async function handleCreateSupplier(input: SupplierInput): Promise<boolean> {
+    if (!shop) return false;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureSuppliers((prev) => [
+        ...prev,
+        {
+          id: `sup-${Date.now()}`,
+          name: input.name,
+          phone: input.phone,
+          notes: input.notes,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setBiBusy(false);
+      return true;
+    }
+    const res = await createSupplierApi(shop.menu.slug, input);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+      return true;
+    }
+    setBiError(sellerResultMessage(res));
+    return false;
+  }
+
+  async function handleRecordSupplierPrice(
+    input: SupplierPriceInput,
+  ): Promise<boolean> {
+    if (!shop) return false;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      const supName =
+        fixtureSuppliers.find((s) => s.id === input.supplierId)?.name ??
+        "Supplier";
+      setFixtureSupplierPrices((prev) => [
+        {
+          id: `sp-${Date.now()}`,
+          supplierId: input.supplierId,
+          supplierName: supName,
+          itemId: input.itemId,
+          productName: input.productName,
+          normalizedProduct: input.productName.trim().toLowerCase(),
+          unitPricePaise: input.unitPricePaise,
+          unitLabel: input.unitLabel,
+          notes: input.notes,
+          recordedAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      setBiBusy(false);
+      return true;
+    }
+    const res = await recordSupplierPriceApi(shop.menu.slug, input);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+      return true;
+    }
+    setBiError(sellerResultMessage(res));
+    return false;
+  }
+
+  async function handleCreateLoyaltyReward(
+    input: LoyaltyRewardInput,
+  ): Promise<boolean> {
+    if (!shop) return false;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureRewards((prev) => [
+        ...prev,
+        {
+          id: `rew-${Date.now()}`,
+          ...input,
+          active: true,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setBiBusy(false);
+      return true;
+    }
+    const res = await createLoyaltyRewardApi(shop.menu.slug, input);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+      return true;
+    }
+    setBiError(sellerResultMessage(res));
+    return false;
+  }
+
+  async function handleToggleLoyaltyReward(rewardId: string, active: boolean) {
+    if (!shop) return;
+    setBiBusy(true);
+    setBiError(null);
+    if (mode === "fixture") {
+      setFixtureRewards((prev) =>
+        prev.map((r) => (r.id === rewardId ? { ...r, active } : r)),
+      );
+      setBiBusy(false);
+      return;
+    }
+    const res = await toggleLoyaltyRewardApi(shop.menu.slug, rewardId, active);
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+    } else {
+      setBiError(sellerResultMessage(res));
+    }
+  }
+
+  async function handleUpdateDemandStatus(
+    normalizedName: string,
+    status: DemandRequestStatus,
+  ) {
+    if (!shop || mode === "fixture") return;
+    setBiBusy(true);
+    setBiError(null);
+    const res = await patchDemandStatusApi(
+      shop.menu.slug,
+      normalizedName,
+      status,
+    );
+    setBiBusy(false);
+    if (res.kind === "ok") {
+      await loadIntelligence();
+    } else {
+      setBiError(sellerResultMessage(res));
+    }
   }
 
   async function handleSaveSettings(patch: ShopSettingsUpdate): Promise<boolean> {
@@ -1027,13 +1411,13 @@ export function SellerDashboard() {
 
       <nav
         aria-label="Dashboard sections"
-        className="mt-4 grid grid-cols-2 gap-1.5 rounded-2xl border border-[#E8D5B9] bg-[#E8D5B9]/55 p-1.5 shadow-xs"
+        className="mt-4 flex gap-1.5 overflow-x-auto rounded-2xl border border-[#E8D5B9] bg-[#E8D5B9]/55 p-1.5 shadow-xs sm:grid sm:grid-cols-5"
       >
         <button
           type="button"
           aria-current={activeTab === "menu" ? "page" : undefined}
           onClick={() => setActiveTab("menu")}
-          className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
             activeTab === "menu"
               ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
               : "text-[#68412D] hover:text-[#30180F]"
@@ -1041,7 +1425,7 @@ export function SellerDashboard() {
         >
           <span>Menu</span>
           {evaluation.changedItems.length > 0 ? (
-            <span className="rounded-full bg-[#C58B45] px-2 py-0.5 text-xs font-semibold tabular-nums text-[#30180F]">
+            <span className="rounded-full bg-[#C58B45] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#30180F]">
               {evaluation.changedItems.length}
             </span>
           ) : null}
@@ -1051,7 +1435,7 @@ export function SellerDashboard() {
           type="button"
           aria-current={activeTab === "orders" ? "page" : undefined}
           onClick={() => setActiveTab("orders")}
-          className={`flex min-h-12 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all ${
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
             activeTab === "orders"
               ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
               : "text-[#68412D] hover:text-[#30180F]"
@@ -1059,10 +1443,59 @@ export function SellerDashboard() {
         >
           <span>Orders</span>
           {pendingOrderCount > 0 ? (
-            <span className="rounded-full bg-[#C47756] px-2 py-0.5 text-xs font-semibold tabular-nums text-[#FFF6E9]">
+            <span className="rounded-full bg-[#C47756] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#FFF6E9]">
               {pendingOrderCount}
             </span>
           ) : null}
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === "insights" ? "page" : undefined}
+          onClick={() => setActiveTab("insights")}
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+            activeTab === "insights"
+              ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
+              : "text-[#68412D] hover:text-[#30180F]"
+          }`}
+        >
+          <span>Insights</span>
+          {intelligence ? (
+            <span className="rounded-full bg-[#30180F] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#FFF6E9]">
+              {intelligence.healthScore.overallScore}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === "customers" ? "page" : undefined}
+          onClick={() => setActiveTab("customers")}
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+            activeTab === "customers"
+              ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
+              : "text-[#68412D] hover:text-[#30180F]"
+          }`}
+        >
+          <span>Customers</span>
+          {intelligence && intelligence.demand.openRequests > 0 ? (
+            <span className="rounded-full bg-[#C58B45] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#30180F]">
+              {intelligence.demand.openRequests}
+            </span>
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          aria-current={activeTab === "supply" ? "page" : undefined}
+          onClick={() => setActiveTab("supply")}
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+            activeTab === "supply"
+              ? "bg-[#FFFDF9] text-[#30180F] shadow-sm ring-1 ring-[#30180F]/8"
+              : "text-[#68412D] hover:text-[#30180F]"
+          }`}
+        >
+          <span>Costs &amp; Supply</span>
         </button>
       </nav>
 
@@ -1091,7 +1524,7 @@ export function SellerDashboard() {
             onProductAdded={handleProductAdded}
             onTemplatesChange={handleTemplatesChange}
           />
-        ) : (
+        ) : activeTab === "orders" ? (
           <OrdersPanel
             shopSlug={shop.menu.slug}
             orders={shop.orders}
@@ -1107,6 +1540,47 @@ export function SellerDashboard() {
             }
             onRefresh={() => void loadShop({ isRefresh: true })}
             onRefreshOrders={() => void refreshOrdersManually()}
+          />
+        ) : activeTab === "insights" ? (
+          <InsightsPanel
+            intelligence={intelligence}
+            loading={biLoading}
+            error={biError}
+            generatingCoach={generatingCoach}
+            savingMargin={biBusy}
+            onRefreshIntelligence={() => void loadIntelligence()}
+            onGenerateCoach={() => void handleGenerateCoach()}
+            onUpdateMinMarginBps={(bps) =>
+              handleUpdateBiSettings({ minProfitMarginBps: bps })
+            }
+            onApplyDiscountDraft={handleApplyDiscountDraft}
+            onNavigateTab={(tab) => setActiveTab(tab)}
+          />
+        ) : activeTab === "customers" ? (
+          <CustomersGrowthPanel
+            intelligence={intelligence}
+            loading={biLoading}
+            error={biError}
+            busyAction={biBusy}
+            onUpdateBiSettings={handleUpdateBiSettings}
+            onCreateLoyaltyReward={handleCreateLoyaltyReward}
+            onToggleLoyaltyReward={handleToggleLoyaltyReward}
+            onUpdateDemandStatus={handleUpdateDemandStatus}
+            onAddMissingItemShortcut={() => setActiveTab("menu")}
+            onRefreshIntelligence={() => void loadIntelligence()}
+          />
+        ) : (
+          <CostsSuppliersPanel
+            items={shop.menu.items}
+            intelligence={intelligence}
+            loading={biLoading}
+            error={biError}
+            busyAction={biBusy}
+            onCreateExpense={handleCreateExpense}
+            onDeleteExpense={handleDeleteExpense}
+            onCreateSupplier={handleCreateSupplier}
+            onRecordSupplierPrice={handleRecordSupplierPrice}
+            onRefreshIntelligence={() => void loadIntelligence()}
           />
         )}
       </div>

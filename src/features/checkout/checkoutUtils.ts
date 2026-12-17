@@ -93,6 +93,7 @@ export function buildOrderSignature(input: {
   pickupSlot?: string;
   buyerNote?: string;
   buyerPhone?: string;
+  loyaltyRewardId?: string;
 }): string {
   const sortedItems = [...input.items]
     .map((line) => ({ itemId: line.itemId, quantity: line.quantity }))
@@ -112,6 +113,7 @@ export function buildOrderSignature(input: {
   if (note) payload.buyerNote = note;
   const phone = normalizeBuyerPhoneInput(input.buyerPhone ?? "");
   if (phone) payload.buyerPhone = phone;
+  if (input.loyaltyRewardId) payload.loyaltyRewardId = input.loyaltyRewardId;
 
   return JSON.stringify(payload);
 }
@@ -315,6 +317,7 @@ export function buildValidatedOrderRequest(input: {
   pickupSlot?: string;
   buyerNote?: string;
   buyerPhone?: string;
+  loyaltyRewardId?: string;
 }): { ok: true; value: OrderRequest } | { ok: false; error: string } {
   if (!isUuid(input.idempotencyKey)) {
     return { ok: false, error: "idempotency_key_invalid" };
@@ -347,6 +350,9 @@ export function buildValidatedOrderRequest(input: {
     if (normalizedPhone.length > 0) {
       payload.buyerPhone = normalizedPhone;
     }
+  }
+  if (input.loyaltyRewardId) {
+    payload.loyaltyRewardId = input.loyaltyRewardId;
   }
 
   return parseOrderRequest(payload);
@@ -403,6 +409,18 @@ export function mapCheckoutApiError(
         code,
         canRetry: false,
         suggestBackToMenu: true,
+        shouldRotateKey: false,
+      };
+    }
+    if (code === "insufficient_loyalty_points" || code === "loyalty_reward_invalid" || code === "loyalty_min_order_not_met" || code === "loyalty_disabled" || code === "loyalty_phone_required") {
+      return {
+        title: "Loyalty reward could not be applied",
+        message:
+          "Your selected loyalty reward is no longer eligible for this basket or phone number. Deselect the reward and submit again.",
+        status,
+        code,
+        canRetry: false,
+        suggestBackToMenu: false,
         shouldRotateKey: false,
       };
     }
@@ -606,6 +624,20 @@ export function parseOrderReceipt(payload: unknown): OrderReceipt | null {
   }
   if (typeof record.buyerNote === "string" && record.buyerNote.trim().length > 0) {
     receipt.buyerNote = record.buyerNote.trim();
+  }
+  if (
+    typeof record.loyaltyPointsRedeemed === "number" &&
+    Number.isInteger(record.loyaltyPointsRedeemed) &&
+    record.loyaltyPointsRedeemed > 0
+  ) {
+    receipt.loyaltyPointsRedeemed = record.loyaltyPointsRedeemed;
+  }
+  if (
+    typeof record.loyaltyDiscountPaise === "number" &&
+    Number.isInteger(record.loyaltyDiscountPaise) &&
+    record.loyaltyDiscountPaise > 0
+  ) {
+    receipt.loyaltyDiscountPaise = record.loyaltyDiscountPaise;
   }
 
   return receipt;
