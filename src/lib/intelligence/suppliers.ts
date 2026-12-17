@@ -7,29 +7,41 @@ import type {
 } from "@/lib/contracts";
 import { normalizeLookupKey } from "@/lib/validation";
 
+function parseTimestampMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 /**
- * Compares real seller-entered supplier quotes by product, highlighting the
- * cheapest available supplier, price differences, and full quote history.
- * Never invents supplier prices.
+ * Compares real seller-entered supplier quotes by product and unit,
+ * highlighting the cheapest available supplier, price differences, and full
+ * quote history. Never invents supplier prices.
  */
 export function computeSupplierComparisons(
   suppliers: SupplierRecord[],
   entries: SupplierPriceEntry[],
 ): SupplierComparisonSummary {
-  const grouped = new Map<string, SupplierPriceEntry[]>();
+  const grouped = new Map<
+    string,
+    { normalizedProduct: string; entries: SupplierPriceEntry[] }
+  >();
 
   for (const entry of entries) {
-    const key = entry.normalizedProduct || normalizeLookupKey(entry.productName);
-    const list = grouped.get(key) ?? [];
-    list.push(entry);
-    grouped.set(key, list);
+    const normalizedProduct =
+      entry.normalizedProduct || normalizeLookupKey(entry.productName);
+    const normalizedUnit =
+      normalizeLookupKey(entry.unitLabel || "unit") || "unit";
+    const key = `${normalizedProduct}::${normalizedUnit}`;
+    const existing = grouped.get(key) ?? { normalizedProduct, entries: [] };
+    existing.entries.push(entry);
+    grouped.set(key, existing);
   }
 
   const comparisons: SupplierProductComparison[] = [];
 
-  for (const [normalizedProduct, productEntries] of grouped.entries()) {
-    const sortedHistory = [...productEntries].sort((a, b) =>
-      b.recordedAt.localeCompare(a.recordedAt),
+  for (const { normalizedProduct, entries: productEntries } of grouped.values()) {
+    const sortedHistory = [...productEntries].sort(
+      (a, b) => parseTimestampMs(b.recordedAt) - parseTimestampMs(a.recordedAt),
     );
     const latestBySupplier = new Map<string, SupplierPriceEntry>();
     for (const entry of sortedHistory) {
@@ -83,7 +95,9 @@ export function computeSupplierComparisons(
   comparisons.sort((a, b) => b.potentialSavingsPaise - a.potentialSavingsPaise);
 
   const recentHistory = [...entries]
-    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+    .sort(
+      (a, b) => parseTimestampMs(b.recordedAt) - parseTimestampMs(a.recordedAt),
+    )
     .slice(0, 30);
 
   return {

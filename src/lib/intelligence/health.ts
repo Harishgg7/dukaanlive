@@ -7,6 +7,7 @@ import type {
   ShopItem,
   UnsoldStockSummary,
 } from "@/lib/contracts";
+import { formatPaise } from "@/lib/money";
 
 /**
  * Computes a transparent 0–100 Business Health Score across four equal
@@ -33,35 +34,43 @@ export function computeBusinessHealthScore(params: {
   } = params;
 
   const suggestions: string[] = [];
+  const activeItems = items.filter((item) => !item.archived);
 
   // 1. Sales Performance (25 pts): 14-day confirmed order volume + non-rejection rate
-  const cutoff14d = now.getTime() - 14 * 86_400_000;
+  const nowMs = now.getTime();
+  const cutoff14d = nowMs - 14 * 86_400_000;
   const recentOrders = orders.filter((order) => {
     const ts = Date.parse(order.createdAt);
-    return Number.isFinite(ts) && ts >= cutoff14d;
+    return Number.isFinite(ts) && ts >= cutoff14d && ts <= nowMs;
   });
   const recentConfirmed = recentOrders.filter(
     (order) => order.status === "confirmed",
   );
   const resolvedCount = orders.filter((o) => o.status !== "pending").length;
   const confirmedTotal = orders.filter((o) => o.status === "confirmed").length;
-  const acceptanceRate =
-    resolvedCount > 0 ? confirmedTotal / resolvedCount : 0;
 
   let salesScore = 0;
   let salesStatus: HealthPillar["status"] = "incomplete_data";
   let salesDetail = "No orders recorded yet.";
   if (orders.length > 0) {
     const volumePts = Math.min(15, recentConfirmed.length * 3);
-    const acceptPts = Math.round(acceptanceRate * 10);
-    salesScore = Math.min(25, volumePts + acceptPts);
-    salesStatus =
-      salesScore >= 19
-        ? "strong"
-        : salesScore >= 12
-          ? "fair"
-          : "needs_attention";
-    salesDetail = `${recentConfirmed.length} confirmed orders in 14d; ${Math.round(acceptanceRate * 100)}% acceptance rate.`;
+    if (resolvedCount === 0) {
+      // Neutral acceptance points when all orders are still pending review.
+      salesScore = Math.min(25, volumePts + 5);
+      salesStatus = "incomplete_data";
+      salesDetail = `${recentConfirmed.length} confirmed orders in 14d; All orders pending review.`;
+    } else {
+      const acceptanceRate = confirmedTotal / resolvedCount;
+      const acceptPts = Math.round(acceptanceRate * 10);
+      salesScore = Math.min(25, volumePts + acceptPts);
+      salesStatus =
+        salesScore >= 19
+          ? "strong"
+          : salesScore >= 12
+            ? "fair"
+            : "needs_attention";
+      salesDetail = `${recentConfirmed.length} confirmed orders in 14d; ${Math.round(acceptanceRate * 100)}% acceptance rate.`;
+    }
     if (recentConfirmed.length < 5) {
       suggestions.push(
         "Boost 14-day order volume by sharing your shop link & QR poster with regular buyers.",
@@ -82,46 +91,60 @@ export function computeBusinessHealthScore(params: {
 
   if (
     profit.confirmedOrderCount > 0 &&
-    profit.netMarginPercent !== null &&
+    profit.grossProfitPaise !== null &&
     profit.costCoveragePercent > 0
   ) {
-    const margin = profit.netMarginPercent;
-    if (margin >= targetMarginPct + 10) {
-      profitScore = 25;
-      profitStatus = "strong";
-    } else if (margin >= targetMarginPct) {
-      profitScore = 20;
-      profitStatus = "strong";
-    } else if (margin > 0) {
-      profitScore = 13;
-      profitStatus = "fair";
-      suggestions.push(
-        `Net margin (${margin}%) is below your ${targetMarginPct}% target. Review supplier quotes and operating expenses.`,
-      );
+    if (profit.netMarginPercent !== null) {
+      const margin = profit.netMarginPercent;
+      if (margin >= targetMarginPct + 10) {
+        profitScore = 25;
+        profitStatus = "strong";
+      } else if (margin >= targetMarginPct) {
+        profitScore = 20;
+        profitStatus = "strong";
+      } else if (margin > 0) {
+        profitScore = 13;
+        profitStatus = "fair";
+        suggestions.push(
+          `Net margin (${margin}%) is below your ${targetMarginPct}% target. Review supplier quotes and operating expenses.`,
+        );
+      } else {
+        profitScore = 5;
+        profitStatus = "needs_attention";
+        suggestions.push(
+          `Net margin is negative (${margin}%). Trim expenses or adjust underpriced items.`,
+        );
+      }
+      profitDetail = `${margin}% net margin across ${profit.costCoveragePercent}% cost-tracked revenue (target ${targetMarginPct}%).`;
     } else {
+      // Cost-tracked orders with ₹0 net revenue (e.g., 100% loyalty-discounted).
       profitScore = 5;
       profitStatus = "needs_attention";
+      profitDetail = `${formatPaise(0)} net revenue after discounts across ${profit.costCoveragePercent}% cost-tracked orders (COGS ${formatPaise(profit.knownCogsPaise)}).`;
       suggestions.push(
-        `Net margin is negative (${margin}%). Trim expenses or adjust underpriced items.`,
+        "Confirmed orders yielded ₹0 net revenue after discounts while incurring product costs. Review discount limits.",
       );
     }
-    profitDetail = `${margin}% net margin across ${profit.costCoveragePercent}% cost-tracked revenue (target ${targetMarginPct}%).`;
-    if (profit.costCoveragePercent < 100) {
+    if (profit.costCoveragePercent < 100 && profit.itemsMissingCost.length > 0) {
       suggestions.push(
         `Add purchase costs to the remaining ${profit.itemsMissingCost.length} catalog item(s) for 100% profit accuracy.`,
       );
     }
   } else if (profit.itemsMissingCost.length > 0) {
-    profitScore = 8;
+    profitScore = 4;
     profitStatus = "incomplete_data";
     profitDetail = `${profit.itemsMissingCost.length} catalog item(s) missing purchase cost.`;
     suggestions.push(
       "Enter purchase cost on your products so Smart Profit Analyzer can measure real margins.",
     );
+  } else if (profit.confirmedOrderCount === 0 && activeItems.length > 0) {
+    profitScore = 8;
+    profitStatus = "incomplete_data";
+    profitDetail =
+      "Purchase costs are set — confirm orders to measure real margins.";
   }
 
   // 3. Inventory Health (25 pts): active items in stock & not slow-moving
-  const activeItems = items.filter((item) => !item.archived);
   let inventoryScore = 0;
   let inventoryStatus: HealthPillar["status"] = "incomplete_data";
   let inventoryDetail = "Add products to track inventory health.";
@@ -132,14 +155,14 @@ export function computeBusinessHealthScore(params: {
     ).length;
     const availabilityRatio = inStockCount / activeItems.length;
     const slowRatio =
-      inStockCount > 0 ? unsoldStock.slowMovingCount / inStockCount : 0;
+      inStockCount > 0 ? unsoldStock.slowMovingCount / inStockCount : 1;
+    const availabilityPts = availabilityRatio * 15;
+    const velocityPts =
+      inStockCount > 0 ? (1 - Math.min(1, slowRatio)) * 10 : 0;
 
     inventoryScore = Math.max(
       0,
-      Math.min(
-        25,
-        Math.round(availabilityRatio * 15 + (1 - Math.min(1, slowRatio)) * 10),
-      ),
+      Math.min(25, Math.round(availabilityPts + velocityPts)),
     );
     inventoryStatus =
       inventoryScore >= 19

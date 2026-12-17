@@ -158,6 +158,10 @@ export function SellerDashboard() {
   const [fixtureRewards, setFixtureRewards] = useState<LoyaltyReward[]>([]);
   const [fixtureCoach, setFixtureCoach] = useState<AiCoachSnapshot | null>(null);
 
+  const shopRef = useRef(shop);
+  shopRef.current = shop;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const draftsRef = useRef(drafts);
   draftsRef.current = drafts;
   const orderIdsRef = useRef(orderIds);
@@ -177,108 +181,10 @@ export function SellerDashboard() {
     }
   }, []);
 
-  const loadShop = useCallback(
-    async (options?: {
-      isRefresh?: boolean;
-      silent?: boolean;
-      preserveDrafts?: boolean;
-    }) => {
-      const isRefresh = options?.isRefresh ?? false;
-      const silent = options?.silent ?? false;
-      const preserveDrafts = options?.preserveDrafts ?? false;
-
-      if (isRefresh && !silent) {
-        setRefreshing(true);
-      } else if (!isRefresh) {
-        setMode("loading");
-      }
-
-      if (!silent) {
-        setLoadError(null);
-      }
-
-      const requestSeq = loadSeqRef.current + 1;
-      loadSeqRef.current = requestSeq;
-
-      const result = await fetchSellerShop();
-
-      // A newer load started while this one was in flight: drop the stale
-      // response so an older snapshot can never overwrite a newer one.
-      if (loadSeqRef.current !== requestSeq) return;
-
-      if (result.kind === "ok") {
-        setMode("live");
-        setShop((previous) => {
-          const nextMenu = result.data.menu;
-          if (previous && preserveDrafts) {
-            const reconciled = reconcileDrafts(
-              previous.menu,
-              nextMenu,
-              draftsRef.current,
-              orderIdsRef.current,
-            );
-            setDrafts(reconciled.drafts);
-            setOrderIds(reconciled.orderIds);
-          } else if (!previous || (isRefresh && !silent)) {
-            setDrafts(createInitialDrafts(nextMenu));
-            setOrderIds(nextMenu.items.map((item) => item.id));
-          } else {
-            const reconciled = reconcileDrafts(
-              previous.menu,
-              nextMenu,
-              draftsRef.current,
-              orderIdsRef.current,
-            );
-            setDrafts(reconciled.drafts);
-            setOrderIds(reconciled.orderIds);
-          }
-          return previous && preserveDrafts
-            ? { ...previous, menu: nextMenu }
-            : result.data;
-        });
-        if (isRefresh && !silent) {
-          setConflict(null);
-          setOrderErrors({});
-          setPublishError(null);
-        }
-      } else if (result.kind === "unauthenticated") {
-        setMode("unauthenticated");
-      } else if (result.kind === "no_shop") {
-        setMode("no_shop");
-      } else if (result.kind === "fixture_fallback") {
-        const fixture = buildFixtureSellerShop();
-        setMode("fixture");
-        setShop(fixture);
-        setDrafts(createInitialDrafts(fixture.menu));
-        setOrderIds(fixture.menu.items.map((item) => item.id));
-        if (isRefresh && !silent) {
-          setConflict(null);
-          setOrderErrors({});
-          setPublishError(null);
-          setProposalNotice(null);
-          setPublishSuccess(null);
-        }
-      } else if (!silent) {
-        setLoadError(result.message);
-        if (!isRefresh) {
-          setMode("error");
-        }
-      }
-
-      if (isRefresh && !silent) {
-        setRefreshing(false);
-      }
-    },
-    [],
-  );
-
-  useEffect(() => {
-    void loadShop();
-  }, [loadShop]);
-
   const loadIntelligence = useCallback(async () => {
     if (!shop) return;
     if (mode === "fixture") {
+      setBiError(null);
       const computed = computeSellerIntelligence({
         items: shop.menu.items,
         orders: shop.orders,
@@ -328,6 +234,111 @@ export function SellerDashboard() {
     fixtureCoach,
   ]);
 
+  const refreshFixtureInPlace = useCallback(() => {
+    setLoadError(null);
+    setConflict(null);
+    setOrderErrors({});
+    setPublishError(null);
+    setBiError(null);
+    void loadIntelligence();
+  }, [loadIntelligence]);
+
+  const loadShop = useCallback(
+    async (options?: {
+      isRefresh?: boolean;
+      silent?: boolean;
+      preserveDrafts?: boolean;
+    }) => {
+      const isRefresh = options?.isRefresh ?? false;
+      const silent = options?.silent ?? false;
+      const preserveDrafts = options?.preserveDrafts ?? false;
+
+      if (isRefresh && modeRef.current === "fixture") {
+        if (!silent) {
+          refreshFixtureInPlace();
+        }
+        return;
+      }
+
+      if (isRefresh && !silent) {
+        setRefreshing(true);
+      } else if (!isRefresh) {
+        setMode("loading");
+      }
+
+      if (!silent) {
+        setLoadError(null);
+      }
+
+      const requestSeq = loadSeqRef.current + 1;
+      loadSeqRef.current = requestSeq;
+
+      const result = await fetchSellerShop();
+
+      // A newer load started while this one was in flight: drop the stale
+      // response so an older snapshot can never overwrite a newer one.
+      if (loadSeqRef.current !== requestSeq) return;
+
+      if (result.kind === "ok") {
+        setMode("live");
+        const previous = shopRef.current;
+        const nextMenu = result.data.menu;
+        if (previous && (preserveDrafts || !isRefresh || silent)) {
+          const reconciled = reconcileDrafts(
+            previous.menu,
+            nextMenu,
+            draftsRef.current,
+            orderIdsRef.current,
+          );
+          setDrafts(reconciled.drafts);
+          setOrderIds(reconciled.orderIds);
+        } else {
+          setDrafts(createInitialDrafts(nextMenu));
+          setOrderIds(nextMenu.items.map((item) => item.id));
+        }
+        setShop((prev) =>
+          prev && preserveDrafts ? { ...prev, menu: nextMenu } : result.data,
+        );
+        if (isRefresh && !silent) {
+          setConflict(null);
+          setOrderErrors({});
+          setPublishError(null);
+        }
+      } else if (result.kind === "unauthenticated") {
+        setMode("unauthenticated");
+      } else if (result.kind === "no_shop") {
+        setMode("no_shop");
+      } else if (result.kind === "fixture_fallback") {
+        const fixture = buildFixtureSellerShop();
+        setMode("fixture");
+        setShop(fixture);
+        setDrafts(createInitialDrafts(fixture.menu));
+        setOrderIds(fixture.menu.items.map((item) => item.id));
+        if (isRefresh && !silent) {
+          setConflict(null);
+          setOrderErrors({});
+          setPublishError(null);
+          setProposalNotice(null);
+          setPublishSuccess(null);
+        }
+      } else if (!silent) {
+        setLoadError(result.message);
+        if (!isRefresh) {
+          setMode("error");
+        }
+      }
+
+      if (isRefresh && !silent) {
+        setRefreshing(false);
+      }
+    },
+    [refreshFixtureInPlace],
+  );
+
+  useEffect(() => {
+    void loadShop();
+  }, [loadShop]);
+
   useEffect(() => {
     if (
       shop &&
@@ -369,6 +380,10 @@ export function SellerDashboard() {
   });
 
   const refreshOrdersManually = useCallback(async () => {
+    if (modeRef.current === "fixture") {
+      refreshFixtureInPlace();
+      return;
+    }
     setRefreshing(true);
     setLoadError(null);
     try {
@@ -376,7 +391,7 @@ export function SellerDashboard() {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshOrders]);
+  }, [refreshOrders, refreshFixtureInPlace]);
 
   const evaluation = useMemo(() => {
     if (!shop) {
@@ -468,6 +483,7 @@ export function SellerDashboard() {
     setOrderIds(fixture.menu.items.map((item) => item.id));
     setLoadError(null);
     setConflict(null);
+    setBiError(null);
   }
 
   function handleProposal(proposal: MenuProposal) {
@@ -624,6 +640,8 @@ export function SellerDashboard() {
     const res = await patchBiSettingsApi(shop.menu.slug, patch);
     if (res.kind === "ok") {
       await loadIntelligence();
+    } else if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
     } else {
       setBiError(sellerResultMessage(res));
     }
@@ -666,6 +684,10 @@ export function SellerDashboard() {
       await loadIntelligence();
       return true;
     }
+    if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
+      return false;
+    }
     setBiError(sellerResultMessage(res));
     return false;
   }
@@ -683,6 +705,8 @@ export function SellerDashboard() {
     setBiBusy(false);
     if (res.kind === "ok") {
       await loadIntelligence();
+    } else if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
     } else {
       setBiError(sellerResultMessage(res));
     }
@@ -711,6 +735,10 @@ export function SellerDashboard() {
     if (res.kind === "ok") {
       await loadIntelligence();
       return true;
+    }
+    if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
+      return false;
     }
     setBiError(sellerResultMessage(res));
     return false;
@@ -750,6 +778,10 @@ export function SellerDashboard() {
       await loadIntelligence();
       return true;
     }
+    if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
+      return false;
+    }
     setBiError(sellerResultMessage(res));
     return false;
   }
@@ -779,6 +811,10 @@ export function SellerDashboard() {
       await loadIntelligence();
       return true;
     }
+    if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
+      return false;
+    }
     setBiError(sellerResultMessage(res));
     return false;
   }
@@ -798,6 +834,8 @@ export function SellerDashboard() {
     setBiBusy(false);
     if (res.kind === "ok") {
       await loadIntelligence();
+    } else if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
     } else {
       setBiError(sellerResultMessage(res));
     }
@@ -818,6 +856,8 @@ export function SellerDashboard() {
     setBiBusy(false);
     if (res.kind === "ok") {
       await loadIntelligence();
+    } else if (res.kind === "unauthenticated") {
+      setMode("unauthenticated");
     } else {
       setBiError(sellerResultMessage(res));
     }
@@ -858,29 +898,30 @@ export function SellerDashboard() {
 
     if (result.kind === "ok") {
       const { settings, menu } = result.data;
-      setShop((previous) => {
-        if (!previous) return previous;
+      const previous = shopRef.current;
+      if (previous && menu) {
+        const reconciled = reconcileDrafts(
+          previous.menu,
+          menu,
+          draftsRef.current,
+          orderIdsRef.current,
+        );
+        setDrafts(reconciled.drafts);
+        setOrderIds(reconciled.orderIds);
+      }
+      setShop((prev) => {
+        if (!prev) return prev;
         const nextMenu = menu
           ? menu
           : {
-              ...previous.menu,
+              ...prev.menu,
               name: settings.name,
               isOpen: settings.isOpen,
               pausedReason: settings.pausedReason,
               orderHours: settings.orderHours,
             };
-        if (menu) {
-          const reconciled = reconcileDrafts(
-            previous.menu,
-            menu,
-            draftsRef.current,
-            orderIdsRef.current,
-          );
-          setDrafts(reconciled.drafts);
-          setOrderIds(reconciled.orderIds);
-        }
         return {
-          ...previous,
+          ...prev,
           settings,
           menu: nextMenu,
         };
@@ -1331,9 +1372,11 @@ export function SellerDashboard() {
               <button
                 type="button"
                 onClick={() =>
-                  activeTab === "orders"
-                    ? void refreshOrdersManually()
-                    : void loadShop({ isRefresh: true })
+                  mode === "fixture"
+                    ? refreshFixtureInPlace()
+                    : activeTab === "orders"
+                      ? void refreshOrdersManually()
+                      : void loadShop({ isRefresh: true })
                 }
                 disabled={refreshing}
                 className="min-h-9 rounded-xl border border-[#E8D5B9]/25 bg-[#68412D]/60 px-3 py-1 text-xs font-semibold text-[#FFF6E9] transition-colors hover:bg-[#68412D] active:scale-[0.98] disabled:opacity-50"
@@ -1538,8 +1581,16 @@ export function SellerDashboard() {
             onPaymentChange={(orderId, paymentStatus) =>
               void handlePaymentChange(orderId, paymentStatus)
             }
-            onRefresh={() => void loadShop({ isRefresh: true })}
-            onRefreshOrders={() => void refreshOrdersManually()}
+            onRefresh={() =>
+              mode === "fixture"
+                ? refreshFixtureInPlace()
+                : void loadShop({ isRefresh: true })
+            }
+            onRefreshOrders={() =>
+              mode === "fixture"
+                ? refreshFixtureInPlace()
+                : void refreshOrdersManually()
+            }
           />
         ) : activeTab === "insights" ? (
           <InsightsPanel

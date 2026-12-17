@@ -3,7 +3,6 @@ import { apiErrorResponse, rateLimitResponse, requireSellerWrite } from "@/lib/a
 import { getSellerIntelligence, saveCoachSnapshot } from "@/lib/biDb";
 import { jsonError, jsonOk } from "@/lib/http";
 import { buildRuleBasedCoachSuggestion } from "@/lib/intelligence";
-import { getClientIp } from "@/lib/rateLimit";
 import { isShopSlug } from "@/lib/validation";
 
 /**
@@ -25,7 +24,7 @@ export async function POST(
   if (!isShopSlug(shopSlug)) return jsonError(404, "not_found");
 
   const limited = rateLimitResponse(
-    `ai:coach:${guard.userId}:${getClientIp(request)}`,
+    `ai:coach:${guard.userId}:${shopSlug}`,
     { limit: 10, windowMs: 60_000 },
   );
   if (limited) return limited;

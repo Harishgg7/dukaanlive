@@ -162,9 +162,11 @@ export function Checkout({
   );
 
   useEffect(() => {
+    setLoyaltyStatus(null);
+    setSelectedRewardId("");
+    setLoyaltyLoading(false);
+
     if (!isE164Phone(normalizedPhoneForLoyalty)) {
-      setLoyaltyStatus(null);
-      setSelectedRewardId("");
       return;
     }
 
@@ -182,11 +184,16 @@ export function Checkout({
         .then((data) => {
           if (!controller.signal.aborted) {
             setLoyaltyStatus(data);
+            if (!data) {
+              setSelectedRewardId("");
+            }
             setLoyaltyLoading(false);
           }
         })
         .catch(() => {
           if (!controller.signal.aborted) {
+            setLoyaltyStatus(null);
+            setSelectedRewardId("");
             setLoyaltyLoading(false);
           }
         });
@@ -199,9 +206,11 @@ export function Checkout({
   }, [shopSlug, normalizedPhoneForLoyalty]);
 
   const activeLoyaltyReward = useMemo(() => {
-    if (!loyaltyStatus || !selectedRewardId) return null;
+    if (!loyaltyStatus || !loyaltyStatus.loyaltyEnabled || !selectedRewardId) {
+      return null;
+    }
     const reward = loyaltyStatus.rewards.find((r) => r.id === selectedRewardId);
-    if (!reward) return null;
+    if (!reward || !reward.active) return null;
     if (
       loyaltyStatus.pointsBalance < reward.pointsCost ||
       summary.estimatedSubtotalPaise < reward.minOrderPaise

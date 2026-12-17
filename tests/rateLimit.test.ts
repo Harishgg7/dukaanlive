@@ -132,17 +132,44 @@ describe("shared checkRateLimit / resetRateLimit and getClientIp", () => {
     );
   });
 
-  it("extracts client IP from x-forwarded-for, x-real-ip, or falls back to unknown", () => {
-    const forwarded = new Request("http://localhost/api", {
-      headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1", "x-real-ip": "10.0.0.2" },
+  it("extracts client IP with anti-spoofing priority (vercel, cf, x-real-ip, rightmost x-forwarded-for)", () => {
+    // 1. x-vercel-forwarded-for takes highest priority (rightmost entry)
+    const vercel = new Request("http://localhost/api", {
+      headers: {
+        "x-vercel-forwarded-for": "198.51.100.1, 203.0.113.5",
+        "cf-connecting-ip": "198.51.100.2",
+        "x-real-ip": "10.0.0.2",
+        "x-forwarded-for": "192.0.2.1, 10.0.0.1",
+      },
     });
-    assert.equal(getClientIp(forwarded), "203.0.113.9");
+    assert.equal(getClientIp(vercel), "203.0.113.5");
 
+    // 2. cf-connecting-ip takes priority over x-real-ip and x-forwarded-for
+    const cloudflare = new Request("http://localhost/api", {
+      headers: {
+        "cf-connecting-ip": " 198.51.100.2 ",
+        "x-real-ip": "10.0.0.2",
+        "x-forwarded-for": "192.0.2.1, 10.0.0.1",
+      },
+    });
+    assert.equal(getClientIp(cloudflare), "198.51.100.2");
+
+    // 3. x-real-ip takes priority over x-forwarded-for
     const realIp = new Request("http://localhost/api", {
-      headers: { "x-real-ip": "198.51.100.42" },
+      headers: {
+        "x-real-ip": "198.51.100.42",
+        "x-forwarded-for": "203.0.113.9, 10.0.0.1",
+      },
     });
     assert.equal(getClientIp(realIp), "198.51.100.42");
 
+    // 4. x-forwarded-for uses the rightmost entry to prevent client-header spoofing
+    const forwarded = new Request("http://localhost/api", {
+      headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.77" },
+    });
+    assert.equal(getClientIp(forwarded), "198.51.100.77");
+
+    // 5. Fallback when no IP headers are present
     const none = new Request("http://localhost/api");
     assert.equal(getClientIp(none), "unknown");
   });

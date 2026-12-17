@@ -149,12 +149,20 @@ function parseLines(value: unknown): OrderLine[] | null {
     ) {
       return null;
     }
-    lines.push({
+    const line: OrderLine = {
       itemId: entry.itemId,
       name: entry.name,
       quantity: entry.quantity,
       unitPricePaise: entry.unitPricePaise,
-    });
+    };
+    if (
+      typeof entry.unitCostPaise === "number" &&
+      Number.isInteger(entry.unitCostPaise) &&
+      entry.unitCostPaise >= 0
+    ) {
+      line.unitCostPaise = entry.unitCostPaise;
+    }
+    lines.push(line);
   }
   return lines;
 }
@@ -941,6 +949,27 @@ function parseOrderAction(data: unknown): OrderActionOutcome {
   }
   if (typeof order.buyerPhone === "string" && order.buyerPhone.length > 0) {
     parsedOrder.buyerPhone = order.buyerPhone;
+  }
+  if (
+    typeof order.loyaltyPointsRedeemed === "number" &&
+    Number.isInteger(order.loyaltyPointsRedeemed) &&
+    order.loyaltyPointsRedeemed > 0
+  ) {
+    parsedOrder.loyaltyPointsRedeemed = order.loyaltyPointsRedeemed;
+  }
+  if (
+    typeof order.loyaltyDiscountPaise === "number" &&
+    Number.isInteger(order.loyaltyDiscountPaise) &&
+    order.loyaltyDiscountPaise > 0
+  ) {
+    parsedOrder.loyaltyDiscountPaise = order.loyaltyDiscountPaise;
+  }
+  if (
+    typeof order.loyaltyPointsEarned === "number" &&
+    Number.isInteger(order.loyaltyPointsEarned) &&
+    order.loyaltyPointsEarned > 0
+  ) {
+    parsedOrder.loyaltyPointsEarned = order.loyaltyPointsEarned;
   }
 
   return { status: "ok", order: parsedOrder };

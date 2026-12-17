@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactElement } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 
 export function DemandRequestCard({
   shopSlug,
@@ -14,6 +14,13 @@ export function DemandRequestCard({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const editedRef = useRef(false);
+
+  useEffect(() => {
+    if (!editedRef.current && initialQuery) {
+      setItemName(initialQuery);
+    }
+  }, [initialQuery]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,6 +53,7 @@ export function DemandRequestCard({
         setSuccess(`Requested “${trimmed}” — the shop owner will see this!`);
         setItemName("");
         setBuyerNote("");
+        editedRef.current = false;
       }
     } catch {
       setError("Network error while sending request. Please try again.");
@@ -76,7 +84,10 @@ export function DemandRequestCard({
             maxLength={80}
             value={itemName}
             disabled={submitting}
-            onChange={(e) => setItemName(e.target.value)}
+            onChange={(e) => {
+              editedRef.current = true;
+              setItemName(e.target.value);
+            }}
             placeholder="e.g. Ragi Dosa or Cold Coffee"
             aria-label="Requested item name"
             className="min-h-10 flex-1 rounded-control border border-line bg-cream/60 px-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"

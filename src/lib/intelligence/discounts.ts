@@ -57,12 +57,16 @@ export function computeDiscountRecommendations(
         Math.ceil((costPrice * 10_000) / marginDenominator),
       );
 
-      const maxSafeDiscountPct = Math.max(
-        0,
-        Math.floor(
-          ((item.pricePaise - minAllowedPricePaise) / item.pricePaise) * 100,
-        ),
-      );
+      const maxSafeDiscountPct =
+        item.pricePaise > 0
+          ? Math.max(
+              0,
+              Math.floor(
+                ((item.pricePaise - minAllowedPricePaise) * 100) /
+                  item.pricePaise,
+              ),
+            )
+          : 0;
       const currentUnitProfit = item.pricePaise - costPrice;
       const currentMarginPct =
         item.pricePaise > 0

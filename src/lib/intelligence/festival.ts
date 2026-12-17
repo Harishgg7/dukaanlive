@@ -105,14 +105,17 @@ const FESTIVAL_CALENDAR: readonly StaticFestival[] = [
   },
 ];
 
+const IST_OFFSET_MS = 19_800_000; // Asia/Kolkata (UTC+05:30)
+
 function getUpcomingFestivals(now: Date): FestivalEvent[] {
-  const todayUtc = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  const istNow = new Date(now.getTime() + IST_OFFSET_MS);
+  const todayIst = new Date(
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()),
   );
 
   const upcoming = FESTIVAL_CALENDAR.map((entry) => {
     const eventMs = Date.parse(`${entry.date}T00:00:00.000Z`);
-    const daysAway = Math.ceil((eventMs - todayUtc.getTime()) / MS_PER_DAY);
+    const daysAway = Math.ceil((eventMs - todayIst.getTime()) / MS_PER_DAY);
     return {
       ...entry,
       daysAway,
@@ -124,9 +127,9 @@ function getUpcomingFestivals(now: Date): FestivalEvent[] {
   if (upcoming.length > 0) return upcoming.slice(0, 4);
 
   // Fallback: always show the next upcoming weekend rush (deterministic calendar).
-  const dayOfWeek = todayUtc.getUTCDay();
+  const dayOfWeek = todayIst.getUTCDay();
   const daysToSaturday = (6 - dayOfWeek + 7) % 7;
-  const saturday = new Date(todayUtc.getTime() + daysToSaturday * MS_PER_DAY);
+  const saturday = new Date(todayIst.getTime() + daysToSaturday * MS_PER_DAY);
   return [
     {
       id: "weekend-rush",
@@ -150,17 +153,19 @@ export function computeFestivalDemand(
   now: Date = new Date(),
 ): FestivalDemandSummary {
   const upcomingFestivals = getUpcomingFestivals(now);
-  const confirmed = orders.filter((order) => order.status === "confirmed");
+  const nowMs = now.getTime();
+  const confirmed = orders.filter((order) => {
+    if (order.status !== "confirmed") return false;
+    const ts = Date.parse(order.createdAt);
+    return Number.isFinite(ts) && ts <= nowMs;
+  });
 
-  const timestamps = confirmed
-    .map((order) => Date.parse(order.createdAt))
-    .filter((ts) => Number.isFinite(ts));
+  const timestamps = confirmed.map((order) => Date.parse(order.createdAt));
 
-  const minTs = timestamps.length > 0 ? Math.min(...timestamps) : now.getTime();
-  const maxTs = timestamps.length > 0 ? Math.max(...timestamps) : now.getTime();
+  const minTs = timestamps.length > 0 ? Math.min(...timestamps) : nowMs;
   const historySpanDays =
     timestamps.length >= 2
-      ? Math.max(1, Math.ceil((maxTs - minTs) / MS_PER_DAY))
+      ? Math.max(1, Math.ceil((nowMs - minTs) / MS_PER_DAY))
       : 0;
 
   const hasSufficientHistory =
@@ -187,9 +192,8 @@ export function computeFestivalDemand(
     .filter((item) => !item.archived)
     .map((item): FestivalDemandSuggestion => {
       const totalUnits = unitsByItem.get(item.id) ?? 0;
-      const historicalAvgDailyUnits = Number(
-        (totalUnits / effectiveDays).toFixed(2),
-      );
+      const rawDailyAvg = totalUnits / effectiveDays;
+      const historicalAvgDailyUnits = Number(rawDailyAvg.toFixed(2));
       const isFocusCategory =
         Boolean(item.category) &&
         focusSet.has((item.category ?? "").trim().toLowerCase());
@@ -212,10 +216,7 @@ export function computeFestivalDemand(
       // Data-backed 3-day occasion prep buffer using observed daily velocity
       // (+35% buffer for matching festival categories, +15% baseline buffer).
       const uplift = isFocusCategory ? 1.35 : 1.15;
-      const recommendedStockQty = Math.max(
-        item.stock,
-        Math.ceil(historicalAvgDailyUnits * 3 * uplift),
-      );
+      const recommendedStockQty = Math.ceil(rawDailyAvg * 3 * uplift);
       const additionalUnitsNeeded = Math.max(
         0,
         recommendedStockQty - item.stock,

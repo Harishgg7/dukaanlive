@@ -64,6 +64,7 @@ type CheckoutV2Result = {
   order?: {
     orderId: string;
     totalPaise: number;
+    statusCapability?: string;
     fulfillmentType?: string;
     pickupSlot?: string;
     buyerNote?: string;
@@ -385,7 +386,7 @@ describe("checkout_order_v2 pickup, UPI, paused shop and idempotency", () => {
     await db.close();
   });
 
-  it("places a pickup UPI order with slot, note, buyerPhone and returns shopUpiId", async () => {
+  it("places a pickup UPI order without exposing UPI ID on unconfirmed receipt and reveals it only via capability after confirmation", async () => {
     const key = uuid(101);
     const hash = requestHash("1");
     const res = await callFunction<CheckoutV2Result>(
@@ -410,12 +411,75 @@ describe("checkout_order_v2 pickup, UPI, paused shop and idempotency", () => {
 
     assert.equal(res.error, undefined);
     assert.equal(res.replayed, false);
-    assert.equal(res.shopUpiId, "pickup.shop@ybl");
+    assert.equal("shopUpiId" in res, false);
+    assert.equal(res.shopUpiId, undefined);
     assert.equal(res.order?.totalPaise, 14000);
     assert.equal(res.order?.fulfillmentType, "pickup");
     assert.equal(res.order?.pickupSlot, "6:30 PM - 7:00 PM");
     assert.equal(res.order?.buyerNote, "Less spicy chutney please");
-    assert.equal(res.order?.upiId, "pickup.shop@ybl");
+    assert.equal("upiId" in (res.order ?? {}), false);
+    assert.equal(res.order?.upiId, undefined);
+    assert.ok(res.order?.statusCapability);
+
+    // Direct order_receipt_json and checkout_order_v3 also omit UPI IDs on unconfirmed orders
+    const directReceipt = await callFunction<Record<string, unknown>>(
+      db,
+      "select public.order_receipt_json($1::uuid) as result",
+      [res.order?.orderId],
+    );
+    assert.equal("upiId" in directReceipt, false);
+    assert.equal("shopUpiId" in directReceipt, false);
+
+    const v3Unconfirmed = await callFunction<CheckoutV2Result>(
+      db,
+      `select public.checkout_order_v3(
+        $1, $2::uuid, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, null, 0
+      ) as result`,
+      [
+        "pickup-shop",
+        uuid(104),
+        requestHash("4"),
+        JSON.stringify([{ itemId: "dosa", quantity: 1 }]),
+        "Kiran",
+        "Pickup",
+        "upi",
+        "pickup",
+        "7:00 PM - 7:30 PM",
+        "",
+        "+919876543211",
+      ],
+    );
+    assert.equal(v3Unconfirmed.error, undefined);
+    assert.equal("shopUpiId" in v3Unconfirmed, false);
+    assert.equal("upiId" in (v3Unconfirmed.order ?? {}), false);
+
+    // Unconfirmed order must NOT expose UPI payment details via capability (or orderId)
+    const beforeConfirmPayment = await db.query<{ result: unknown }>(
+      "select public.order_upi_payment_by_capability($1::uuid) as result",
+      [res.order?.statusCapability],
+    );
+    assert.equal(beforeConfirmPayment.rows[0]?.result, null);
+
+    const byOrderId = await db.query<{ result: unknown }>(
+      "select public.order_upi_payment_by_capability($1::uuid) as result",
+      [res.order?.orderId],
+    );
+    assert.equal(byOrderId.rows[0]?.result, null);
+
+    // Seller confirm reveals UPI payment instructions via capability (while receipt still omits it)
+    await callFunction(
+      db,
+      "select public.confirm_order($1, $2::uuid, $3::uuid) as result",
+      ["pickup-shop", OWNER_ID, res.order?.orderId],
+    );
+    const afterConfirmPayment = await db.query<{ result: unknown }>(
+      "select public.order_upi_payment_by_capability($1::uuid) as result",
+      [res.order?.statusCapability],
+    );
+    assert.deepEqual(afterConfirmPayment.rows[0]?.result, {
+      upiId: "pickup.shop@ybl",
+      amountPaise: 14000,
+    });
 
     const sellerOrder = await callFunction<SellerOrderJson>(
       db,
@@ -508,7 +572,10 @@ describe("checkout_order_v2 pickup, UPI, paused shop and idempotency", () => {
     );
     assert.equal(replay.error, undefined);
     assert.equal(replay.replayed, true);
-    assert.equal(replay.shopUpiId, "pickup.shop@ybl");
+    assert.equal("shopUpiId" in replay, false);
+    assert.equal(replay.shopUpiId, undefined);
+    assert.equal("upiId" in (replay.order ?? {}), false);
+    assert.equal(replay.order?.upiId, undefined);
     assert.equal(replay.order?.totalPaise, 14000);
   });
 });

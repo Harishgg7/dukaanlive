@@ -124,12 +124,31 @@ export function resetRateLimit(key?: string): void {
 
 /** Extracts a best-effort client IP for rate-limit keys. */
 export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+  const vercelForwarded = request.headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded) {
+    const parts = vercelForwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const last = parts.at(-1);
+    if (last) return last;
   }
+
+  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
+
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const parts = forwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const last = parts.at(-1);
+    if (last) return last;
+  }
+
   return "unknown";
 }

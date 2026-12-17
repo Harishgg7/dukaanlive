@@ -388,6 +388,8 @@ describe("Business Intelligence & Loyalty HTTP routes", () => {
     assert.equal(intel.demand.insights[0]?.totalRequests, 1);
     assert.equal(intel.festival.hasSufficientHistory, false);
     assert.equal(intel.loyalty.totalPointsOutstanding, 6);
+    assert.equal(intel.coach?.source, "rule_based");
+    assert.equal(intel.coach?.aiUnavailableReason, "menu_ai_unconfigured");
 
     // 10. Delete expense
     const expRow = (await expRes.json()) as { expense: { id: string } };
@@ -401,5 +403,66 @@ describe("Business Intelligence & Loyalty HTTP routes", () => {
       ),
     );
     assert.equal(delExp.status, 200);
+  });
+
+  it("handles disabled loyalty lookup, invalid expense calendar dates, and case-insensitive supplier updates", async () => {
+    // 1. Impossible calendar date returns 400 expense_date_invalid
+    const badDateRes = await runWithSellerSession(OWNER_ID, () =>
+      postExpense(
+        jsonRequest(`/api/seller/${SHOP_SLUG}/expenses`, "POST", {
+          title: "Leap Misdate",
+          category: "Misc",
+          amountPaise: 500,
+          incurredOn: "2026-02-30",
+        }),
+        { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
+      ),
+    );
+    assert.equal(badDateRes.status, 400);
+    assert.deepEqual(await badDateRes.json(), { error: "expense_date_invalid" });
+
+    // 2. Updating an existing supplier by case/whitespace returns 200
+    const supplierUpdateRes = await runWithSellerSession(OWNER_ID, () =>
+      postSupplier(
+        jsonRequest(`/api/seller/${SHOP_SLUG}/suppliers`, "POST", {
+          kind: "supplier",
+          name: "  mandi   fresh  ",
+          phone: "+919800001199",
+          notes: "Updated contact",
+        }),
+        { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
+      ),
+    );
+    assert.equal(supplierUpdateRes.status, 200);
+    const updatedSupplierBody = (await supplierUpdateRes.json()) as {
+      supplier: { phone: string; notes: string };
+    };
+    assert.equal(updatedSupplierBody.supplier.phone, "+919800001199");
+    assert.equal(updatedSupplierBody.supplier.notes, "Updated contact");
+
+    // 3. Disable loyalty -> GET /api/shops/[shopSlug]/loyalty returns pointsBalance: 0 and rewards: []
+    const disableRes = await runWithSellerSession(OWNER_ID, () =>
+      patchIntelligence(
+        jsonRequest(`/api/seller/${SHOP_SLUG}/intelligence`, "PATCH", {
+          loyaltyEnabled: false,
+        }),
+        { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
+      ),
+    );
+    assert.equal(disableRes.status, 200);
+
+    const disabledLoyaltyRes = await getPublicLoyalty(
+      new Request(`${ORIGIN}/api/shops/${SHOP_SLUG}/loyalty?phone=%2B919877776666`),
+      { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
+    );
+    assert.equal(disabledLoyaltyRes.status, 200);
+    const disabledLoyaltyBody = (await disabledLoyaltyRes.json()) as {
+      loyaltyEnabled: boolean;
+      pointsBalance: number;
+      rewards: unknown[];
+    };
+    assert.equal(disabledLoyaltyBody.loyaltyEnabled, false);
+    assert.equal(disabledLoyaltyBody.pointsBalance, 0);
+    assert.deepEqual(disabledLoyaltyBody.rewards, []);
   });
 });

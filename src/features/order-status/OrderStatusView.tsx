@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+
 import type { OrderStatus, OrderStatusSnapshot } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import { buildUpiPaymentUri, renderQrSvg } from "@/lib/qr";
@@ -69,6 +73,18 @@ function ConfirmedUpiPayment({ upiId, amountPaise, shopName, reference }: {
   shopName: string;
   reference: string;
 }) {
+  const qrCaptionId = useId();
+  const [copiedUpiId, setCopiedUpiId] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   if (!isValidUpiId(upiId)) return null;
   const uri = buildUpiPaymentUri({ upiId, shopName, amountPaise, orderId: reference });
   const amount = formatPaise(amountPaise);
@@ -79,11 +95,58 @@ function ConfirmedUpiPayment({ upiId, amountPaise, shopName, reference }: {
     // The payment link remains available if the QR cannot be rendered.
   }
 
+  async function handleCopyUpiId() {
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setCopiedUpiId(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedUpiId(false);
+      }, 2000);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts; ignore silently.
+    }
+  }
+
   return (
     <section aria-labelledby="upi-heading" className="mt-5 space-y-3 rounded-2xl border border-line bg-card p-5">
       <h2 id="upi-heading" className="font-serif text-xl font-semibold">UPI payment</h2>
       <p className="text-sm text-ink-muted">Pay {amount} directly to {shopName}.</p>
-      {qr ? <div role="img" aria-label={`UPI QR code for ${amount}`} dangerouslySetInnerHTML={{ __html: qr }} /> : null}
+      {qr ? (
+        <div className="space-y-2">
+          <div
+            aria-describedby={qrCaptionId}
+            className="inline-block overflow-hidden rounded-xl border border-line bg-white p-2"
+            dangerouslySetInnerHTML={{ __html: qr }}
+          />
+          <p id={qrCaptionId} className="text-xs text-ink-muted">
+            Scan this UPI QR code with any UPI app to pay {amount}.
+          </p>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-cream/70 px-3.5 py-2.5">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
+            UPI ID
+          </p>
+          <p
+            data-testid="upi-id-value"
+            className="mt-0.5 break-all font-mono text-sm font-semibold text-ink"
+          >
+            {upiId}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleCopyUpiId()}
+          data-testid="copy-upi-id-button"
+          className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-[#12402b]/30 bg-white px-3 py-1.5 text-xs font-semibold text-[#12402b] transition hover:bg-[#eef5f0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#12402b]"
+        >
+          {copiedUpiId ? "Copied" : "Copy UPI ID"}
+        </button>
+      </div>
       <a href={uri} rel="noreferrer" data-testid="upi-pay-button" className="inline-flex min-h-11 items-center rounded-lg bg-[#12402b] px-4 text-sm font-semibold text-white">
         Pay {amount} via UPI
       </a>

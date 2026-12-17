@@ -6,6 +6,11 @@ import type {
 } from "@/lib/contracts";
 import { normalizeLookupKey } from "@/lib/validation";
 
+function parseTimestampMs(iso: string): number {
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
 /**
  * Aggregates buyer-submitted unavailable product requests into recurring
  * customer demand insights for the shop owner.
@@ -27,24 +32,28 @@ export function computeCustomerDemandSummary(
       totalRequests: number;
       openRequests: number;
       latestRequestedAt: string;
+      latestRequestedAtMs: number;
       sampleNotes: string[];
     }
   >();
 
   for (const req of requests) {
     const key = req.normalizedName || normalizeLookupKey(req.itemName);
+    const reqTs = parseTimestampMs(req.createdAt);
     const existing = grouped.get(key) ?? {
       displayName: req.itemName,
       totalRequests: 0,
       openRequests: 0,
       latestRequestedAt: req.createdAt,
+      latestRequestedAtMs: reqTs,
       sampleNotes: [],
     };
 
     existing.totalRequests += 1;
     if (req.status === "open") existing.openRequests += 1;
-    if (req.createdAt > existing.latestRequestedAt) {
+    if (reqTs > existing.latestRequestedAtMs) {
       existing.latestRequestedAt = req.createdAt;
+      existing.latestRequestedAtMs = reqTs;
       existing.displayName = req.itemName;
     }
     if (
@@ -75,13 +84,20 @@ export function computeCustomerDemandSummary(
       if (b.totalRequests !== a.totalRequests) {
         return b.totalRequests - a.totalRequests;
       }
-      return b.latestRequestedAt.localeCompare(a.latestRequestedAt);
+      return (
+        parseTimestampMs(b.latestRequestedAt) -
+        parseTimestampMs(a.latestRequestedAt)
+      );
     });
+
+  const recentRequests = [...requests]
+    .sort((a, b) => parseTimestampMs(b.createdAt) - parseTimestampMs(a.createdAt))
+    .slice(0, 25);
 
   return {
     totalRequests: requests.length,
     openRequests: requests.filter((req) => req.status === "open").length,
     insights,
-    recentRequests: requests.slice(0, 25),
+    recentRequests,
   };
 }

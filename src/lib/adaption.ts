@@ -363,13 +363,14 @@ Reply with ONLY a JSON object of this exact shape:
 {
   "headline": <string, 1-140 chars>,
   "dailySummary": <string, 1-500 chars>,
-  "itemsToPromote": [<string, up to 5 items>],
-  "underperformingItems": [<string, up to 5 items>],
-  "operationalActions": [<string, up to 6 items>]
+  "itemsToPromote": [<string, 1-200 chars each, up to 5 items>],
+  "underperformingItems": [<string, 1-200 chars each, up to 5 items>],
+  "operationalActions": [<string, 1-200 chars each, up to 6 items>]
 }
 Rules:
 - Base every suggestion strictly on the provided metrics. Never invent sales, prices, costs, or predictions.
 - If cost data or order history is incomplete, acknowledge that gap directly instead of guessing profits or demand numbers.
+- Keep each string in itemsToPromote, underperformingItems, and operationalActions <= 200 characters.
 - Keep advice crisp, warm, and immediately actionable for a neighbourhood seller.`;
 
 /**

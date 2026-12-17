@@ -376,3 +376,416 @@ describe("Customer Retention, Demand, Suppliers, Festival & Health Score", () =>
     );
   });
 });
+
+describe("BI math edge-case regressions", () => {
+  it("profit: picks newest unitCostPaise, handles 0-paise loyalty-covered cost, scales partial-coverage expenses, and allocates product discounts", () => {
+    const items: ShopItem[] = [
+      { id: "a", name: "Item A", description: "", pricePaise: 6000, stock: 10, soldOut: false },
+      { id: "b", name: "Item B", description: "", pricePaise: 4000, stock: 10, soldOut: false },
+    ];
+
+    // Newest-first vs unordered timestamps: newest order's unitCostPaise (1800) must win for latestKnownUnitCost
+    const multiCostOrders: SellerOrder[] = [
+      {
+        orderId: "older",
+        totalPaise: 6000,
+        lines: [{ itemId: "a", name: "Item A", quantity: 1, unitPricePaise: 6000, unitCostPaise: 1000 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "A",
+        flatNumber: "1",
+        createdAt: "2026-12-01T10:00:00.000Z",
+      },
+      {
+        orderId: "newer",
+        totalPaise: 6000,
+        lines: [{ itemId: "a", name: "Item A", quantity: 1, unitPricePaise: 6000, unitCostPaise: 1800 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "B",
+        flatNumber: "2",
+        createdAt: "2026-12-15T10:00:00.000Z",
+      },
+    ];
+    const newestProfit = computeProfitAnalysis(items, multiCostOrders, []);
+    assert.equal(newestProfit.productProfitability.find((p) => p.itemId === "a")?.costPricePaise, 1800);
+
+    // 0-paise loyalty-covered order still records COGS and negative gross profit
+    const zeroRevenueOrder: SellerOrder[] = [
+      {
+        orderId: "free",
+        totalPaise: 0,
+        loyaltyDiscountPaise: 6000,
+        lines: [{ itemId: "a", name: "Item A", quantity: 1, unitPricePaise: 6000, unitCostPaise: 2500 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "C",
+        flatNumber: "3",
+        createdAt: "2026-12-16T10:00:00.000Z",
+      },
+    ];
+    const zeroProfit = computeProfitAnalysis(items, zeroRevenueOrder, []);
+    assert.equal(zeroProfit.knownCostRevenuePaise, 0);
+    assert.equal(zeroProfit.knownCogsPaise, 2500);
+    assert.equal(zeroProfit.grossProfitPaise, -2500);
+    assert.equal(zeroProfit.costCoveragePercent, 100);
+    assert.equal(zeroProfit.grossMarginPercent, null);
+    assert.equal(zeroProfit.netMarginPercent, null);
+
+    // Partial coverage (50% of raw revenue) scales expenses proportionally & discount allocates across lines
+    const partialOrders: SellerOrder[] = [
+      {
+        orderId: "mix",
+        totalPaise: 9000,
+        loyaltyDiscountPaise: 1000, // 600 allocated to a, 400 allocated to b
+        lines: [
+          { itemId: "a", name: "Item A", quantity: 1, unitPricePaise: 6000, unitCostPaise: 2000 },
+          { itemId: "b", name: "Item B", quantity: 1, unitPricePaise: 4000 }, // missing cost
+        ],
+        status: "confirmed",
+        paymentMethod: "cod",
+        paymentStatus: "paid",
+        buyerName: "D",
+        flatNumber: "4",
+        createdAt: "2026-12-16T10:00:00.000Z",
+      },
+    ];
+    const partialExpenses: ShopExpense[] = [
+      { id: "e1", title: "Rent", category: "Fixed", amountPaise: 3000, incurredOn: "2026-12-16", notes: "", createdAt: "" },
+    ];
+    const partialProfit = computeProfitAnalysis(items, partialOrders, partialExpenses);
+    assert.equal(partialProfit.costCoveragePercent, 60); // 6000 / 10000
+    assert.equal(partialProfit.knownCostRevenuePaise, 5400); // 6000 - 600
+    assert.equal(partialProfit.knownCogsPaise, 2000);
+    assert.equal(partialProfit.grossProfitPaise, 3400);
+    assert.equal(partialProfit.netProfitPaise, 3400 - 1800); // 3000 * 0.6 = 1800
+    assert.equal(partialProfit.productProfitability.find((p) => p.itemId === "a")?.revenuePaise, 5400);
+    assert.equal(partialProfit.productProfitability.find((p) => p.itemId === "b")?.revenuePaise, 3600);
+  });
+
+  it("stock: ignores future orders, computes days of supply from unrounded velocity, and does not flag <7d restocked items as dead_stock", () => {
+    const items: ShopItem[] = [
+      {
+        id: "slow-item",
+        name: "Slow Item",
+        description: "",
+        pricePaise: 5000,
+        stock: 10,
+        soldOut: false,
+        lastRestockedAt: "2026-11-01T10:00:00.000Z",
+      },
+      {
+        id: "fresh-item",
+        name: "Fresh Item",
+        description: "",
+        pricePaise: 5000,
+        stock: 12,
+        soldOut: false,
+        lastRestockedAt: "2026-12-14T12:00:00.000Z", // 3 days before NOW
+      },
+    ];
+    const orders: SellerOrder[] = [
+      {
+        orderId: "past-1",
+        totalPaise: 5000,
+        lines: [{ itemId: "slow-item", name: "Slow Item", quantity: 1, unitPricePaise: 5000 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "A",
+        flatNumber: "1",
+        createdAt: "2026-12-10T10:00:00.000Z",
+      },
+      {
+        orderId: "future-1",
+        totalPaise: 5000,
+        lines: [{ itemId: "fresh-item", name: "Fresh Item", quantity: 5, unitPricePaise: 5000 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "B",
+        flatNumber: "2",
+        createdAt: "2026-12-20T10:00:00.000Z", // after NOW -> ignored
+      },
+    ];
+
+    const summary = computeUnsoldStock(items, orders, NOW);
+    const slow = summary.items.find((i) => i.itemId === "slow-item");
+    const fresh = summary.items.find((i) => i.itemId === "fresh-item");
+
+    // 1 / 30 = 0.0333... -> rounded dailyVelocity = 0.03, but days of supply uses unrounded -> 10 / (1/30) = 300 (not 333)
+    assert.equal(slow?.dailyVelocity, 0.03);
+    assert.equal(slow?.estimatedDaysOfSupply, 300);
+
+    // Future order ignored (unitsSold30d === 0), and <7d age keeps status healthy (not dead_stock)
+    assert.equal(fresh?.unitsSold30d, 0);
+    assert.equal(fresh?.inventoryAgeDays, 3);
+    assert.equal(fresh?.status, "healthy");
+  });
+
+  it("discounts: avoids IEEE-754 floor off-by-one for 290/1000 -> 29% and 570/1000 -> 57%", () => {
+    const items: ShopItem[] = [
+      {
+        id: "d29",
+        name: "Discount 29",
+        description: "",
+        pricePaise: 1000,
+        costPricePaise: 710, // (1000 - 710) = 290 -> 29%
+        minMarginBps: 0,
+        stock: 10,
+        soldOut: false,
+      },
+      {
+        id: "d57",
+        name: "Discount 57",
+        description: "",
+        pricePaise: 1000,
+        costPricePaise: 430, // (1000 - 430) = 570 -> 57%
+        minMarginBps: 0,
+        stock: 10,
+        soldOut: false,
+      },
+    ];
+    const unsold = computeUnsoldStock(items, [], NOW);
+    const rec = computeDiscountRecommendations(items, unsold, 0);
+    assert.equal(rec.recommendations.find((r) => r.itemId === "d29")?.maxSafeDiscountPct, 29);
+    assert.equal(rec.recommendations.find((r) => r.itemId === "d57")?.maxSafeDiscountPct, 57);
+  });
+
+  it("festival: uses IST 00:00-05:29 day boundary, includes idle tail in span, and avoids Math.max(stock, ...) inflation", () => {
+    const items: ShopItem[] = [
+      {
+        id: "laddu",
+        name: "Besan Laddu",
+        description: "",
+        pricePaise: 10000,
+        stock: 100,
+        soldOut: false,
+        category: "Snacks",
+      },
+    ];
+
+    // 2026-12-24T18:45:00Z is 2026-12-25T00:15:00+05:30 (Christmas Day in IST!)
+    const istChristmasMidnight = new Date("2026-12-24T18:45:00.000Z");
+    const istRes = computeFestivalDemand(items, [], istChristmasMidnight);
+    const xmas = istRes.upcomingFestivals.find((f) => f.id === "christmas-2026");
+    assert.equal(xmas?.daysAway, 0);
+
+    // 10 orders placed 25..20 days before NOW (idle tail of 20 days up to NOW)
+    const orders: SellerOrder[] = Array.from({ length: 10 }, (_, idx) => ({
+      orderId: `f-${idx}`,
+      totalPaise: 20000,
+      lines: [{ itemId: "laddu", name: "Besan Laddu", quantity: 2, unitPricePaise: 10000 }],
+      status: "confirmed" as const,
+      paymentMethod: "upi" as const,
+      paymentStatus: "paid" as const,
+      buyerName: "Buyer",
+      flatNumber: "A-1",
+      createdAt: new Date(NOW.getTime() - (25 - (idx % 5)) * 86_400_000).toISOString(),
+    }));
+
+    // At 2026-12-17, next festival is Christmas (categoryFocus includes Snacks -> 1.35 uplift)
+    const forecast = computeFestivalDemand(items, orders, NOW);
+    assert.equal(forecast.hasSufficientHistory, true);
+    assert.equal(forecast.historySpanDays, 25); // includes idle tail up to NOW
+    const laddu = forecast.suggestions[0]!;
+    assert.equal(laddu.historicalAvgDailyUnits, Number((20 / 25).toFixed(2))); // 0.8
+    // ceil(0.8 * 3 * 1.35) = ceil(3.24) = 4, NOT inflated to stock (100)
+    assert.equal(laddu.recommendedStockQty, 4);
+    assert.equal(laddu.additionalUnitsNeeded, 0);
+  });
+
+  it("health: covers confirmedOrderCount === 0 cost baseline, inStockCount === 0, all-pending orders, and 100%-discounted cost-covered order", () => {
+    const costedItems: ShopItem[] = [
+      { id: "dosa", name: "Dosa", description: "", pricePaise: 6000, costPricePaise: 2500, stock: 5, soldOut: false },
+    ];
+    const zeroOrderHealth = computeBusinessHealthScore({
+      items: costedItems,
+      orders: [],
+      profit: computeProfitAnalysis(costedItems, [], []),
+      unsoldStock: computeUnsoldStock(costedItems, [], NOW),
+      retention: computeRetentionInsights([], 14, NOW),
+      minProfitMarginBps: 1500,
+      now: NOW,
+    });
+    const profZero = zeroOrderHealth.pillars.find((p) => p.id === "profitability");
+    assert.equal(profZero?.score, 8);
+    assert.equal(profZero?.status, "incomplete_data");
+
+    const outOfStockItems: ShopItem[] = [
+      { id: "dosa", name: "Dosa", description: "", pricePaise: 6000, costPricePaise: 2500, stock: 0, soldOut: true },
+    ];
+    const pendingOrders: SellerOrder[] = [
+      {
+        orderId: "pend-1",
+        totalPaise: 6000,
+        lines: [{ itemId: "dosa", name: "Dosa", quantity: 1, unitPricePaise: 6000, unitCostPaise: 2500 }],
+        status: "pending",
+        paymentMethod: "cod",
+        paymentStatus: "unpaid",
+        buyerName: "A",
+        flatNumber: "1",
+        createdAt: "2026-12-16T10:00:00.000Z",
+      },
+    ];
+    const outAndPendingHealth = computeBusinessHealthScore({
+      items: outOfStockItems,
+      orders: pendingOrders,
+      profit: computeProfitAnalysis(outOfStockItems, pendingOrders, []),
+      unsoldStock: computeUnsoldStock(outOfStockItems, pendingOrders, NOW),
+      retention: computeRetentionInsights(pendingOrders, 14, NOW),
+      minProfitMarginBps: 1500,
+      now: NOW,
+    });
+    assert.equal(outAndPendingHealth.pillars.find((p) => p.id === "inventory")?.score, 0);
+    assert.equal(outAndPendingHealth.pillars.find((p) => p.id === "sales")?.score, 5);
+    assert.equal(outAndPendingHealth.pillars.find((p) => p.id === "sales")?.status, "incomplete_data");
+
+    // 100%-discounted cost-covered order (netMarginPercent === null, costCoveragePercent === 100)
+    const freeCostOrders: SellerOrder[] = [
+      {
+        orderId: "free-1",
+        totalPaise: 0,
+        loyaltyDiscountPaise: 6000,
+        lines: [{ itemId: "dosa", name: "Dosa", quantity: 1, unitPricePaise: 6000, unitCostPaise: 2500 }],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "A",
+        flatNumber: "1",
+        createdAt: "2026-12-16T10:00:00.000Z",
+      },
+    ];
+    const freeHealth = computeBusinessHealthScore({
+      items: costedItems,
+      orders: freeCostOrders,
+      profit: computeProfitAnalysis(costedItems, freeCostOrders, []),
+      unsoldStock: computeUnsoldStock(costedItems, freeCostOrders, NOW),
+      retention: computeRetentionInsights(freeCostOrders, 14, NOW),
+      minProfitMarginBps: 1500,
+      now: NOW,
+    });
+    const profFree = freeHealth.pillars.find((p) => p.id === "profitability");
+    assert.equal(profFree?.score, 5);
+    assert.equal(profFree?.status, "needs_attention");
+  });
+
+  it("retention: ignores pending and future orders, keeps <1d same-day gap, and picks latest chronological buyerName", () => {
+    const orders: SellerOrder[] = [
+      {
+        orderId: "r-new",
+        totalPaise: 6000,
+        lines: [],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "Priya Latest",
+        flatNumber: "B-202",
+        buyerPhone: "+919855551111",
+        createdAt: "2026-12-13T12:00:00.000Z",
+      },
+      // Older order appearing later in array must NOT overwrite buyerName/flatNumber
+      {
+        orderId: "r-old",
+        totalPaise: 4000,
+        lines: [],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "Priya Old",
+        flatNumber: "A-101",
+        buyerPhone: "+919855551111",
+        createdAt: "2026-12-13T00:00:00.000Z", // 0.5 day gap (< 1 day)
+      },
+      {
+        orderId: "r-pending",
+        totalPaise: 9000,
+        lines: [],
+        status: "pending",
+        paymentMethod: "cod",
+        paymentStatus: "unpaid",
+        buyerName: "Pending Ghost",
+        flatNumber: "C-1",
+        buyerPhone: "+919855552222",
+        createdAt: "2026-12-16T10:00:00.000Z",
+      },
+      {
+        orderId: "r-future",
+        totalPaise: 9000,
+        lines: [],
+        status: "confirmed",
+        paymentMethod: "upi",
+        paymentStatus: "paid",
+        buyerName: "Future Ghost",
+        flatNumber: "C-2",
+        buyerPhone: "+919855553333",
+        createdAt: "2026-12-20T10:00:00.000Z",
+      },
+    ];
+
+    const summary = computeRetentionInsights(orders, 14, NOW);
+    assert.equal(summary.totalCustomers, 1);
+    const cust = summary.customers[0]!;
+    assert.equal(cust.buyerName, "Priya Latest");
+    assert.equal(cust.flatNumber, "B-202");
+    assert.equal(cust.orderCount, 2);
+    assert.equal(cust.averageGapDays, 0.5);
+  });
+
+  it("suppliers: separates incompatible unitLabel quotes and sorts using Date.parse across timezone offsets", () => {
+    const suppliers: SupplierRecord[] = [
+      { id: "s1", name: "Alpha Mart", phone: "", notes: "", createdAt: "" },
+      { id: "s2", name: "Beta Mart", phone: "", notes: "", createdAt: "" },
+    ];
+    const entries: SupplierPriceEntry[] = [
+      {
+        id: "q1",
+        supplierId: "s1",
+        supplierName: "Alpha Mart",
+        itemId: null,
+        productName: "Cooking Oil",
+        normalizedProduct: "cooking oil",
+        unitPricePaise: 15000,
+        unitLabel: "L",
+        notes: "",
+        // 10:00+05:30 is 04:30Z (chronologically older than 08:00Z despite string >)
+        recordedAt: "2026-12-10T10:00:00+05:30",
+      },
+      {
+        id: "q2",
+        supplierId: "s1",
+        supplierName: "Alpha Mart",
+        itemId: null,
+        productName: "Cooking Oil",
+        normalizedProduct: "cooking oil",
+        unitPricePaise: 16500,
+        unitLabel: "L",
+        notes: "",
+        recordedAt: "2026-12-10T08:00:00.000Z",
+      },
+      {
+        id: "q3",
+        supplierId: "s2",
+        supplierName: "Beta Mart",
+        itemId: null,
+        productName: "Cooking Oil",
+        normalizedProduct: "cooking oil",
+        unitPricePaise: 65000,
+        unitLabel: "5L",
+        notes: "",
+        recordedAt: "2026-12-10T09:00:00.000Z",
+      },
+    ];
+
+    const summary = computeSupplierComparisons(suppliers, entries);
+    // Incompatible unit labels ("L" vs "5L") must produce 2 separate comparisons
+    assert.equal(summary.comparisons.length, 2);
+    const perLitre = summary.comparisons.find((c) => c.quotes[0]?.unitLabel === "L");
+    assert.equal(perLitre?.cheapestPricePaise, 16500); // 08:00Z is newer than 10:00+05:30
+    assert.equal(perLitre?.history[0]?.id, "q2");
+    assert.equal(perLitre?.potentialSavingsPaise, 0);
+  });
+});

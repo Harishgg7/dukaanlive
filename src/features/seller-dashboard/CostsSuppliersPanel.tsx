@@ -8,7 +8,23 @@ import type {
   ShopItem,
 } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
-import type { SupplierInput, SupplierPriceInput } from "@/lib/validation";
+import {
+  isE164Phone,
+  normalizePhone,
+  type SupplierInput,
+  type SupplierPriceInput,
+} from "@/lib/validation";
+
+function normalizeSupplierPhone(raw: string): string {
+  const stripped = normalizePhone(raw);
+  if (stripped.length === 0) return "";
+  if (/^[6-9]\d{9}$/.test(stripped)) return `+91${stripped}`;
+  const zeroPrefixed = /^0([6-9]\d{9})$/.exec(stripped);
+  if (zeroPrefixed) return `+91${zeroPrefixed[1]}`;
+  const codePrefixed = /^91([6-9]\d{9})$/.exec(stripped);
+  if (codePrefixed) return `+91${codePrefixed[1]}`;
+  return stripped;
+}
 
 export type CostsSuppliersPanelProps = {
   items: ShopItem[];
@@ -92,19 +108,26 @@ export function CostsSuppliersPanel({
     event.preventDefault();
     setExpError(null);
     const title = expTitle.trim();
-    const rupees = Number.parseFloat(expAmountRupees.trim());
+    const rawAmount = expAmountRupees.trim();
+    const rupees = rawAmount ? Number(rawAmount) : Number.NaN;
     if (!title || title.length > 80) {
       setExpError("Enter an expense title (1–80 chars).");
       return;
     }
-    if (!Number.isFinite(rupees) || rupees <= 0 || rupees > 100_000) {
+    const amountPaise = Math.round(rupees * 100);
+    if (
+      !Number.isFinite(rupees) ||
+      rupees <= 0 ||
+      rupees > 100_000 ||
+      amountPaise < 1
+    ) {
       setExpError("Enter a valid amount between ₹0.01 and ₹1,00,000.");
       return;
     }
     const ok = await onCreateExpense({
       title,
       category: expCategory.trim() || "General",
-      amountPaise: Math.round(rupees * 100),
+      amountPaise,
       incurredOn: expDate,
     });
     if (ok) {
@@ -117,13 +140,20 @@ export function CostsSuppliersPanel({
     event.preventDefault();
     setSupError(null);
     const name = supName.trim();
-    if (!name) {
-      setSupError("Enter a supplier name.");
+    if (!name || name.length > 80) {
+      setSupError("Enter a supplier name (1–80 chars).");
+      return;
+    }
+    const phone = normalizeSupplierPhone(supPhone);
+    if (phone.length > 0 && !isE164Phone(phone)) {
+      setSupError(
+        "Enter a valid 10-digit Indian mobile or E.164 phone (e.g. +919876543210), or leave blank.",
+      );
       return;
     }
     const ok = await onCreateSupplier({
       name,
-      phone: supPhone.trim(),
+      phone,
       notes: "",
     });
     if (ok) {
@@ -140,20 +170,27 @@ export function CostsSuppliersPanel({
       return;
     }
     const productName = quoteProductName.trim();
-    const rupees = Number.parseFloat(quotePriceRupees.trim());
+    const rawPrice = quotePriceRupees.trim();
+    const rupees = rawPrice ? Number(rawPrice) : Number.NaN;
     if (!productName) {
       setQuoteError("Enter the ingredient or product name.");
       return;
     }
-    if (!Number.isFinite(rupees) || rupees <= 0 || rupees > 100_000) {
-      setQuoteError("Enter a valid price above ₹0.");
+    const unitPricePaise = Math.round(rupees * 100);
+    if (
+      !Number.isFinite(rupees) ||
+      rupees <= 0 ||
+      rupees > 100_000 ||
+      unitPricePaise < 1
+    ) {
+      setQuoteError("Enter a valid price between ₹0.01 and ₹1,00,000.");
       return;
     }
     const ok = await onRecordSupplierPrice({
       supplierId: selectedSupplierId,
       itemId: quoteItemId || null,
       productName,
-      unitPricePaise: Math.round(rupees * 100),
+      unitPricePaise,
       unitLabel: quoteUnitLabel.trim() || "unit",
       notes: "",
     });
@@ -200,6 +237,7 @@ export function CostsSuppliersPanel({
         </div>
 
         <form
+          noValidate
           onSubmit={(e) => void handleExpenseSubmit(e)}
           className="mt-4 grid gap-2.5 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9]/70 p-4 sm:grid-cols-5"
         >
@@ -331,6 +369,7 @@ export function CostsSuppliersPanel({
           </form>
 
           <form
+            noValidate
             onSubmit={(e) => void handleQuoteSubmit(e)}
             className="rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9]/70 p-4"
           >

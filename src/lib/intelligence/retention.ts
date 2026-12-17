@@ -21,13 +21,19 @@ export function computeRetentionInsights(
   inactiveThresholdDays: number,
   now: Date = new Date(),
 ): RetentionPredictorSummary {
-  const validOrders = orders.filter((order) => order.status !== "rejected");
+  const nowMs = now.getTime();
+  const validOrders = orders.filter((order) => {
+    if (order.status !== "confirmed") return false;
+    const ts = Date.parse(order.createdAt);
+    return Number.isFinite(ts) && ts <= nowMs;
+  });
   const grouped = new Map<
     string,
     {
       buyerName: string;
       buyerPhone: string;
       flatNumber: string;
+      lastTs: number;
       timestamps: number[];
       totalSpentPaise: number;
     }
@@ -36,31 +42,42 @@ export function computeRetentionInsights(
   for (const order of validOrders) {
     const key = customerKeyForOrder(order);
     const ts = Date.parse(order.createdAt);
-    if (!Number.isFinite(ts)) continue;
 
-    const existing = grouped.get(key) ?? {
-      buyerName: order.buyerName,
-      buyerPhone: order.buyerPhone?.trim() ?? "",
-      flatNumber: order.flatNumber,
-      timestamps: [],
-      totalSpentPaise: 0,
-    };
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, {
+        buyerName: order.buyerName,
+        buyerPhone: order.buyerPhone?.trim() ?? "",
+        flatNumber: order.flatNumber,
+        lastTs: ts,
+        timestamps: [ts],
+        totalSpentPaise: order.totalPaise,
+      });
+      continue;
+    }
 
     existing.timestamps.push(ts);
     existing.totalSpentPaise += order.totalPaise;
-    if (order.buyerPhone && !existing.buyerPhone) {
-      existing.buyerPhone = order.buyerPhone.trim();
+    const trimmedPhone = order.buyerPhone?.trim() ?? "";
+    if (ts >= existing.lastTs) {
+      existing.lastTs = ts;
+      existing.buyerName = order.buyerName;
+      existing.flatNumber = order.flatNumber;
+      if (trimmedPhone.length > 0) {
+        existing.buyerPhone = trimmedPhone;
+      }
+    } else if (trimmedPhone.length > 0 && !existing.buyerPhone) {
+      existing.buyerPhone = trimmedPhone;
     }
-    grouped.set(key, existing);
   }
 
   const customers: CustomerRetentionRow[] = [];
   for (const [customerKey, data] of grouped.entries()) {
     const sorted = [...data.timestamps].sort((a, b) => a - b);
-    const lastTs = sorted[sorted.length - 1] ?? now.getTime();
+    const lastTs = sorted[sorted.length - 1] ?? nowMs;
     const daysSinceLastOrder = Math.max(
       0,
-      Math.floor((now.getTime() - lastTs) / MS_PER_DAY),
+      Math.floor((nowMs - lastTs) / MS_PER_DAY),
     );
 
     let averageGapDays: number | null = null;
@@ -69,7 +86,7 @@ export function computeRetentionInsights(
       for (let idx = 1; idx < sorted.length; idx += 1) {
         const cur = sorted[idx] ?? lastTs;
         const prev = sorted[idx - 1] ?? lastTs;
-        gapSum += Math.max(1, (cur - prev) / MS_PER_DAY);
+        gapSum += Math.max(0, (cur - prev) / MS_PER_DAY);
       }
       averageGapDays = Number((gapSum / (sorted.length - 1)).toFixed(1));
     }

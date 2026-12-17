@@ -17,13 +17,14 @@ export function computeUnsoldStock(
   orders: SellerOrder[],
   now: Date = new Date(),
 ): UnsoldStockSummary {
-  const cutoffMs = now.getTime() - LOOKBACK_DAYS * MS_PER_DAY;
+  const nowMs = now.getTime();
+  const cutoffMs = nowMs - LOOKBACK_DAYS * MS_PER_DAY;
   const unitsSoldByItem = new Map<string, number>();
 
   for (const order of orders) {
     if (order.status !== "confirmed") continue;
     const orderMs = Date.parse(order.createdAt);
-    if (!Number.isFinite(orderMs) || orderMs < cutoffMs) continue;
+    if (!Number.isFinite(orderMs) || orderMs < cutoffMs || orderMs > nowMs) continue;
 
     for (const line of order.lines) {
       unitsSoldByItem.set(
@@ -37,9 +38,10 @@ export function computeUnsoldStock(
     .filter((item) => !item.archived && item.stock > 0 && !item.soldOut)
     .map((item) => {
       const unitsSold30d = unitsSoldByItem.get(item.id) ?? 0;
-      const dailyVelocity = Number((unitsSold30d / LOOKBACK_DAYS).toFixed(2));
+      const rawDailyVelocity = unitsSold30d / LOOKBACK_DAYS;
+      const dailyVelocity = Number(rawDailyVelocity.toFixed(2));
       const estimatedDaysOfSupply =
-        dailyVelocity > 0 ? Math.round(item.stock / dailyVelocity) : null;
+        rawDailyVelocity > 0 ? Math.round(item.stock / rawDailyVelocity) : null;
 
       let inventoryAgeDays: number | null = null;
       let ageSource: UnsoldStockItem["ageSource"] = "unknown";
@@ -51,21 +53,27 @@ export function computeUnsoldStock(
       if (Number.isFinite(restockMs)) {
         inventoryAgeDays = Math.max(
           0,
-          Math.floor((now.getTime() - restockMs) / MS_PER_DAY),
+          Math.floor((nowMs - restockMs) / MS_PER_DAY),
         );
         ageSource = "restocked";
       } else if (Number.isFinite(createdMs)) {
         inventoryAgeDays = Math.max(
           0,
-          Math.floor((now.getTime() - createdMs) / MS_PER_DAY),
+          Math.floor((nowMs - createdMs) / MS_PER_DAY),
         );
         ageSource = "created";
       }
 
+      const isNewlyStockedUnsold =
+        inventoryAgeDays !== null && inventoryAgeDays < 7 && unitsSold30d === 0;
+
       let status: UnsoldStockItem["status"] = "healthy";
       let suggestion = "Stock matches current demand pace.";
 
-      if (unitsSold30d === 0 && item.stock >= 5) {
+      if (isNewlyStockedUnsold) {
+        status = "healthy";
+        suggestion = "Newly stocked (< 7 days) — monitoring initial demand.";
+      } else if (unitsSold30d === 0 && item.stock >= 5) {
         status = "dead_stock";
         suggestion =
           "Zero confirmed sales in 30 days. Feature as a daily special, bundle with a bestseller, or run a margin-safe discount.";

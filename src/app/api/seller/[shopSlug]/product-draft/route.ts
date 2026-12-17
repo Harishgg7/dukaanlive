@@ -2,7 +2,6 @@ import { draftProduct } from "@/lib/adaption";
 import { apiErrorResponse, rateLimitResponse, requireSellerWrite } from "@/lib/api";
 import { getOwnedMenu } from "@/lib/db";
 import { jsonError, jsonOk, readJsonBody } from "@/lib/http";
-import { getClientIp } from "@/lib/rateLimit";
 import { isShopSlug, parseProposalText } from "@/lib/validation";
 
 /**
@@ -26,7 +25,7 @@ export async function POST(
   if (!isShopSlug(shopSlug)) return jsonError(404, "not_found");
 
   const limited = rateLimitResponse(
-    `ai:product-draft:${guard.userId}:${getClientIp(request)}`,
+    `ai:product-draft:${guard.userId}:${shopSlug}`,
     { limit: 20, windowMs: 60_000 },
   );
   if (limited) return limited;

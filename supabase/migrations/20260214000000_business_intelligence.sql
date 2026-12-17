@@ -191,9 +191,13 @@ create table if not exists public.ai_coach_snapshots (
   id uuid primary key default gen_random_uuid(),
   shop_id uuid not null references public.shops (id) on delete cascade,
   source text not null check (source in ('adaption_ai', 'rule_based')),
+  ai_unavailable_reason text,
   payload jsonb not null,
   created_at timestamptz not null default now()
 );
+
+alter table public.ai_coach_snapshots
+  add column if not exists ai_unavailable_reason text;
 
 create index if not exists ai_coach_snapshots_shop_created_idx
   on public.ai_coach_snapshots (shop_id, created_at desc);
@@ -345,15 +349,10 @@ as $$
       'pickupSlot', o.pickup_slot,
       'buyerNote', o.buyer_note,
       'loyaltyPointsRedeemed', case when o.loyalty_points_redeemed > 0 then o.loyalty_points_redeemed else null end,
-      'loyaltyDiscountPaise', case when o.loyalty_discount_paise > 0 then o.loyalty_discount_paise else null end,
-      'upiId', case
-        when o.payment_method = 'upi' and s.upi_id is not null then s.upi_id
-        else null
-      end
+      'loyaltyDiscountPaise', case when o.loyalty_discount_paise > 0 then o.loyalty_discount_paise else null end
     )
   )
   from public.orders o
-  join public.shops s on s.id = o.shop_id
   where o.id = p_order_id;
 $$;
 
@@ -417,9 +416,13 @@ declare
   v_order public.orders%rowtype;
   v_shop public.shops%rowtype;
   v_account public.customer_loyalty_accounts%rowtype;
-  v_earned integer;
+  v_base_earned integer;
+  v_target_earned integer;
+  v_award integer;
   v_short_ref text;
+  v_balance integer;
   v_deduct integer;
+  v_new_unrecovered integer;
 begin
   select * into v_order from public.orders where id = p_order_id for update;
   if not found then return; end if;
@@ -437,11 +440,10 @@ begin
      and v_shop.loyalty_points_per_100_inr > 0
      and v_order.buyer_phone ~ '^\+[1-9][0-9]{7,14}$'
   then
-    v_earned := greatest(
-      0,
-      ((v_order.total_paise * v_shop.loyalty_points_per_100_inr) / 10000) - v_order.loyalty_unrecovered_points
-    );
-    if v_earned > 0 then
+    v_base_earned := (v_order.total_paise * v_shop.loyalty_points_per_100_inr) / 10000;
+    v_target_earned := greatest(0, v_base_earned - v_order.loyalty_unrecovered_points);
+    v_award := greatest(0, v_target_earned - v_order.loyalty_points_earned);
+    if v_award > 0 then
       insert into public.customer_loyalty_accounts (
         shop_id,
         customer_phone,
@@ -455,14 +457,14 @@ begin
         v_order.buyer_phone,
         v_order.buyer_name,
         v_order.flat_number,
-        v_earned,
-        v_earned
+        v_award,
+        v_award
       )
       on conflict (shop_id, customer_phone) do update
         set buyer_name = excluded.buyer_name,
             flat_number = case when btrim(excluded.flat_number) <> '' then excluded.flat_number else customer_loyalty_accounts.flat_number end,
-            points_balance = customer_loyalty_accounts.points_balance + v_earned,
-            lifetime_earned = customer_loyalty_accounts.lifetime_earned + v_earned,
+            points_balance = customer_loyalty_accounts.points_balance + v_award,
+            lifetime_earned = customer_loyalty_accounts.lifetime_earned + v_award,
             updated_at = now()
       returning * into v_account;
 
@@ -473,21 +475,20 @@ begin
         v_shop.id,
         v_account.id,
         v_order.id,
-        v_earned,
+        v_award,
         'Earned on paid order #' || v_short_ref
       );
 
       update public.orders
-      set loyalty_points_earned = v_earned,
-          loyalty_unrecovered_points = 0,
+      set loyalty_points_earned = v_order.loyalty_points_earned + v_award,
           loyalty_awarded_at = now()
       where id = v_order.id;
     end if;
     return;
   end if;
 
-  -- Reverse earned points if an order is marked unpaid again.
-  if v_order.payment_status = 'unpaid'
+  -- Reverse earned points if an order is marked unpaid or rejected.
+  if (v_order.payment_status = 'unpaid' or v_order.status = 'rejected')
      and v_order.loyalty_awarded_at is not null
      and v_order.loyalty_points_earned > 0
   then
@@ -496,32 +497,31 @@ begin
     where shop_id = v_shop.id and customer_phone = v_order.buyer_phone
     for update;
 
-    if found then
-      v_deduct := least(v_account.points_balance, v_order.loyalty_points_earned);
-      if v_deduct > 0 then
-        update public.customer_loyalty_accounts
-        set points_balance = points_balance - v_deduct,
-            lifetime_earned = greatest(0, lifetime_earned - v_deduct),
-            updated_at = now()
-        where id = v_account.id;
+    v_balance := case when found then v_account.points_balance else 0 end;
+    v_deduct := least(v_balance, v_order.loyalty_points_earned);
+    v_new_unrecovered := v_order.loyalty_unrecovered_points + greatest(0, v_order.loyalty_points_earned - v_deduct);
 
-        insert into public.loyalty_transactions (
-          shop_id, account_id, order_id, delta_points, reason
-        )
-        values (
-          v_shop.id,
-          v_account.id,
-          v_order.id,
-          -v_deduct,
-          'Reversed after unpaid update on #' || v_short_ref
-        );
-      end if;
-    else
-      v_deduct := 0;
+    if found and v_deduct > 0 then
+      update public.customer_loyalty_accounts
+      set points_balance = points_balance - v_deduct,
+          lifetime_earned = greatest(0, lifetime_earned - v_deduct),
+          updated_at = now()
+      where id = v_account.id;
+
+      insert into public.loyalty_transactions (
+        shop_id, account_id, order_id, delta_points, reason
+      )
+      values (
+        v_shop.id,
+        v_account.id,
+        v_order.id,
+        -v_deduct,
+        'Reversed after unpaid update on #' || v_short_ref
+      );
     end if;
 
     update public.orders
-    set loyalty_unrecovered_points = loyalty_unrecovered_points + (v_order.loyalty_points_earned - v_deduct),
+    set loyalty_unrecovered_points = v_new_unrecovered,
         loyalty_points_earned = 0,
         loyalty_awarded_at = null
     where id = v_order.id;
@@ -824,6 +824,7 @@ declare
   v_account public.customer_loyalty_accounts%rowtype;
   v_reward public.loyalty_rewards%rowtype;
   v_redeem_pts integer := coalesce(p_redeem_points, 0);
+  v_max_useful_pts integer;
   v_discount_paise integer := 0;
   v_loyalty_reason text := '';
 begin
@@ -893,7 +894,6 @@ begin
         'replayed', true,
         'shopName', v_shop.name,
         'shopPhone', v_shop.phone,
-        'shopUpiId', v_shop.upi_id,
         'order', public.order_receipt_json(v_existing.id)
       );
     end if;
@@ -1004,6 +1004,8 @@ begin
       if v_account.points_balance < v_redeem_pts then
         return jsonb_build_object('error', 'insufficient_loyalty_points');
       end if;
+      v_max_useful_pts := ceil(v_subtotal::numeric / greatest(1, v_shop.loyalty_point_value_paise))::integer;
+      v_redeem_pts := least(v_redeem_pts, v_max_useful_pts);
       v_discount_paise := least(v_subtotal, v_redeem_pts * v_shop.loyalty_point_value_paise);
       v_loyalty_reason := 'Redeemed ' || v_redeem_pts::text || ' points at checkout';
     end if;
@@ -1068,8 +1070,6 @@ begin
     update public.customer_loyalty_accounts
     set points_balance = points_balance - v_redeem_pts,
         lifetime_redeemed = lifetime_redeemed + v_redeem_pts,
-        buyer_name = btrim(p_buyer_name),
-        flat_number = v_flat,
         updated_at = now()
     where id = v_account.id;
 
@@ -1090,17 +1090,13 @@ begin
     values (
       v_shop.id, v_buyer_phone, btrim(p_buyer_name), v_flat, 0
     )
-    on conflict (shop_id, customer_phone) do update
-      set buyer_name = excluded.buyer_name,
-          flat_number = case when btrim(excluded.flat_number) <> '' then excluded.flat_number else customer_loyalty_accounts.flat_number end,
-          updated_at = now();
+    on conflict (shop_id, customer_phone) do nothing;
   end if;
 
   return jsonb_build_object(
     'replayed', false,
     'shopName', v_shop.name,
     'shopPhone', v_shop.phone,
-    'shopUpiId', v_shop.upi_id,
     'order', public.order_receipt_json(v_order_id)
   );
 end;

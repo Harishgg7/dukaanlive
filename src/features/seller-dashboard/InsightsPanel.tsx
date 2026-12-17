@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { SellerIntelligencePayload } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
@@ -45,9 +45,20 @@ export function InsightsPanel({
   onApplyDiscountDraft,
   onNavigateTab,
 }: InsightsPanelProps) {
-  const [marginInput, setMarginInput] = useState<string>("");
+  const savedMarginBps = intelligence?.biSettings.minProfitMarginBps;
+  const [marginInput, setMarginInput] = useState<string>(() =>
+    savedMarginBps !== undefined ? (savedMarginBps / 100).toFixed(1) : "",
+  );
+  const [marginError, setMarginError] = useState<string | null>(null);
   const [appliedDiscounts, setAppliedDiscounts] = useState<Record<string, boolean>>({});
   const [showFormula, setShowFormula] = useState(false);
+
+  useEffect(() => {
+    if (savedMarginBps !== undefined) {
+      setMarginInput((savedMarginBps / 100).toFixed(1));
+      setMarginError(null);
+    }
+  }, [savedMarginBps]);
 
   if (loading && !intelligence) {
     return (
@@ -269,8 +280,8 @@ export function InsightsPanel({
                   <p className="mt-1.5 text-xs text-[#68412D]">No promotion picks yet.</p>
                 ) : (
                   <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-[#30180F]">
-                    {coach.payload.itemsToPromote.map((item) => (
-                      <li key={item}>{item}</li>
+                    {coach.payload.itemsToPromote.map((item, idx) => (
+                      <li key={`${idx}-${item}`}>{item}</li>
                     ))}
                   </ul>
                 )}
@@ -286,8 +297,8 @@ export function InsightsPanel({
                   </p>
                 ) : (
                   <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-[#30180F]">
-                    {coach.payload.underperformingItems.map((item) => (
-                      <li key={item}>{item}</li>
+                    {coach.payload.underperformingItems.map((item, idx) => (
+                      <li key={`${idx}-${item}`}>{item}</li>
                     ))}
                   </ul>
                 )}
@@ -298,8 +309,8 @@ export function InsightsPanel({
                   Operational Actions
                 </p>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-[#30180F]">
-                  {coach.payload.operationalActions.map((item) => (
-                    <li key={item}>{item}</li>
+                  {coach.payload.operationalActions.map((item, idx) => (
+                    <li key={`${idx}-${item}`}>{item}</li>
                   ))}
                 </ul>
               </div>
@@ -459,35 +470,55 @@ export function InsightsPanel({
             </p>
           </div>
 
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const parsed = Number(marginInput || currentMarginPct);
-              if (!Number.isFinite(parsed) || parsed < 0 || parsed > 90) return;
-              void onUpdateMinMarginBps(Math.round(parsed * 100));
-            }}
-            className="flex items-center gap-2"
-          >
-            <label className="text-[11px] font-semibold text-[#68412D]">
-              Min margin %
-              <input
-                type="number"
-                min={0}
-                max={90}
-                step="0.5"
-                value={marginInput !== "" ? marginInput : currentMarginPct}
-                onChange={(e) => setMarginInput(e.target.value)}
-                className="ml-1.5 w-16 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-1 text-xs font-semibold text-[#30180F]"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={savingMargin}
-              className="min-h-8 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/50 disabled:opacity-50"
+          <div className="flex flex-col items-end gap-1">
+            <form
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = marginInput.trim();
+                if (trimmed === "") {
+                  setMarginError("Enter a minimum margin between 0% and 90%.");
+                  return;
+                }
+                const parsed = Number(trimmed);
+                if (!Number.isFinite(parsed) || parsed < 0 || parsed > 90) {
+                  setMarginError("Enter a minimum margin between 0% and 90%.");
+                  return;
+                }
+                setMarginError(null);
+                void onUpdateMinMarginBps(Math.round(parsed * 100));
+              }}
+              className="flex items-center gap-2"
             >
-              {savingMargin ? "Saving…" : "Save"}
-            </button>
-          </form>
+              <label className="text-[11px] font-semibold text-[#68412D]">
+                Min margin %
+                <input
+                  type="number"
+                  min={0}
+                  max={90}
+                  step="0.5"
+                  value={marginInput}
+                  onChange={(e) => {
+                    setMarginInput(e.target.value);
+                    if (marginError) setMarginError(null);
+                  }}
+                  className="ml-1.5 w-16 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-1 text-xs font-semibold text-[#30180F]"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={savingMargin}
+                className="min-h-8 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 text-xs font-semibold text-[#30180F] hover:bg-[#E8D5B9]/50 disabled:opacity-50"
+              >
+                {savingMargin ? "Saving…" : "Save"}
+              </button>
+            </form>
+            {marginError ? (
+              <p role="alert" className="text-xs font-medium text-[#8A2217]">
+                {marginError}
+              </p>
+            ) : null}
+          </div>
         </div>
 
         {unsoldStock.items.length === 0 ? (

@@ -56,6 +56,7 @@ export const MAX_IMAGE_DATA_URI_BYTES = 250 * 1024;
 export const MAX_PICKUP_SLOT = 40;
 export const MAX_BUYER_NOTE = 200;
 export const MAX_TEMPLATE_NAME = 60;
+const MAX_INT32 = 2_147_483_647;
 
 export const PAYMENT_METHODS: readonly PaymentMethod[] = ["upi", "cod"];
 export const PAYMENT_STATUSES: readonly PaymentStatus[] = ["unpaid", "paid"];
@@ -692,26 +693,6 @@ function parseMenuChange(value: unknown): ParseResult<MenuChange> {
     change.pricePaise = value.pricePaise;
     fields += 1;
   }
-  if ("costPricePaise" in value) {
-    if (value.costPricePaise === null) {
-      change.costPricePaise = null;
-    } else if (isIntInRange(value.costPricePaise, 0, MAX_PRICE_PAISE)) {
-      change.costPricePaise = value.costPricePaise;
-    } else {
-      return { ok: false, error: "cost_price_invalid" };
-    }
-    fields += 1;
-  }
-  if ("minMarginBps" in value) {
-    if (value.minMarginBps === null) {
-      change.minMarginBps = null;
-    } else if (isIntInRange(value.minMarginBps, 0, 9000)) {
-      change.minMarginBps = value.minMarginBps;
-    } else {
-      return { ok: false, error: "margin_invalid" };
-    }
-    fields += 1;
-  }
   if ("stock" in value) {
     if (!isIntInRange(value.stock, 0, MAX_STOCK)) {
       return { ok: false, error: "change_stock_invalid" };
@@ -754,7 +735,7 @@ export function parseMenuProposal(value: unknown): ParseResult<MenuProposal> {
   if (!isRecord(value)) return { ok: false, error: "proposal_invalid" };
 
   const revision = value.revision;
-  if (!isIntInRange(revision, 1, Number.MAX_SAFE_INTEGER)) {
+  if (!isIntInRange(revision, 1, MAX_INT32)) {
     return { ok: false, error: "revision_invalid" };
   }
 
@@ -851,26 +832,6 @@ function parseCatalogChange(value: unknown): ParseResult<MenuChange> {
     change.pricePaise = value.pricePaise;
     fields += 1;
   }
-  if ("costPricePaise" in value) {
-    if (value.costPricePaise === null) {
-      change.costPricePaise = null;
-    } else if (isIntInRange(value.costPricePaise, 0, MAX_PRICE_PAISE)) {
-      change.costPricePaise = value.costPricePaise;
-    } else {
-      return { ok: false, error: "cost_price_invalid" };
-    }
-    fields += 1;
-  }
-  if ("minMarginBps" in value) {
-    if (value.minMarginBps === null) {
-      change.minMarginBps = null;
-    } else if (isIntInRange(value.minMarginBps, 0, 9000)) {
-      change.minMarginBps = value.minMarginBps;
-    } else {
-      return { ok: false, error: "margin_invalid" };
-    }
-    fields += 1;
-  }
   if ("stock" in value) {
     if (!isIntInRange(value.stock, 0, MAX_STOCK)) {
       return { ok: false, error: "change_stock_invalid" };
@@ -938,7 +899,7 @@ export function parseCatalogUpdate(value: unknown): ParseResult<CatalogUpdateInp
   if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
 
   const revision = value.revision;
-  if (!isIntInRange(revision, 1, Number.MAX_SAFE_INTEGER)) {
+  if (!isIntInRange(revision, 1, MAX_INT32)) {
     return { ok: false, error: "revision_invalid" };
   }
 
@@ -1131,6 +1092,20 @@ export function parseBiSettingsUpdate(value: unknown): ParseResult<BiSettingsUpd
   return { ok: true, value: update };
 }
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [yStr, mStr, dStr] = value.split("-");
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  return (
+    utc.getUTCFullYear() === y &&
+    utc.getUTCMonth() === m - 1 &&
+    utc.getUTCDate() === d
+  );
+}
+
 export function parseExpenseInput(value: unknown): ParseResult<ShopExpenseInput> {
   if (!isRecord(value)) return { ok: false, error: "body_must_be_object" };
 
@@ -1150,13 +1125,14 @@ export function parseExpenseInput(value: unknown): ParseResult<ShopExpenseInput>
 
   let incurredOn = new Date().toISOString().slice(0, 10);
   if (value.incurredOn !== undefined && value.incurredOn !== null) {
-    if (
-      typeof value.incurredOn !== "string" ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(value.incurredOn.trim())
-    ) {
+    if (typeof value.incurredOn !== "string") {
       return { ok: false, error: "expense_date_invalid" };
     }
-    incurredOn = value.incurredOn.trim();
+    const trimmedDate = value.incurredOn.trim();
+    if (!isValidIsoDate(trimmedDate)) {
+      return { ok: false, error: "expense_date_invalid" };
+    }
+    incurredOn = trimmedDate;
   }
 
   let notes = "";

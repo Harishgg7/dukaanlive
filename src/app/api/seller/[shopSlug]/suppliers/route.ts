@@ -33,13 +33,16 @@ export async function POST(
     if (kind === "supplier") {
       const parsed = parseSupplierInput(body.value);
       if (!parsed.ok) return jsonError(400, parsed.error);
-      const supplier = await createOrUpdateSupplier(
+      const outcome = await createOrUpdateSupplier(
         shopSlug,
         guard.userId,
         parsed.value,
       );
-      if (!supplier) return jsonError(404, "not_found");
-      return jsonOk({ supplier }, 201);
+      if (!outcome) return jsonError(404, "not_found");
+      return jsonOk(
+        { supplier: outcome.supplier },
+        outcome.created ? 201 : 200,
+      );
     }
 
     if (kind === "price") {

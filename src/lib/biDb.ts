@@ -291,28 +291,41 @@ function mapSupplierRow(row: Record<string, unknown>): SupplierRecord {
   };
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  if (error.code === "23505") return true;
+  return (
+    typeof error.message === "string" &&
+    /duplicate key|unique constraint/i.test(error.message)
+  );
+}
+
 export async function createOrUpdateSupplier(
   shopSlug: string,
   ownerUserId: string,
   input: SupplierInput,
-): Promise<SupplierRecord | null> {
+): Promise<{ supplier: SupplierRecord; created: boolean } | null> {
   const shopId = await resolveOwnedShopId(shopSlug, ownerUserId);
   if (!shopId) return null;
 
   const client = createServiceClient();
-  const { data: existingList, error: findError } = await client
-    .from("suppliers")
-    .select("id,name,phone,notes,created_at")
-    .eq("shop_id", shopId);
-  if (findError) throw findError;
+  const normalizedTarget = normalizeLookupKey(input.name);
 
-  const match = (existingList ?? []).find(
-    (s) =>
-      normalizeLookupKey(String((s as Record<string, unknown>).name)) ===
-      normalizeLookupKey(input.name),
-  ) as Record<string, unknown> | undefined;
+  const findExisting = async (): Promise<Record<string, unknown> | undefined> => {
+    const { data: existingList, error: findError } = await client
+      .from("suppliers")
+      .select("id,name,phone,notes,created_at")
+      .eq("shop_id", shopId);
+    if (findError) throw findError;
 
-  if (match) {
+    return (existingList ?? []).find(
+      (s) =>
+        normalizeLookupKey(String((s as Record<string, unknown>).name)) ===
+        normalizedTarget,
+    ) as Record<string, unknown> | undefined;
+  };
+
+  const updateSupplier = async (id: string): Promise<SupplierRecord> => {
     const { data: updated, error: updateError } = await client
       .from("suppliers")
       .update({
@@ -320,12 +333,17 @@ export async function createOrUpdateSupplier(
         phone: input.phone,
         notes: input.notes,
       })
-      .eq("id", String(match.id))
+      .eq("id", id)
       .eq("shop_id", shopId)
       .select("id,name,phone,notes,created_at")
       .single();
     if (updateError) throw updateError;
     return mapSupplierRow(updated as Record<string, unknown>);
+  };
+
+  const match = await findExisting();
+  if (match) {
+    return { supplier: await updateSupplier(String(match.id)), created: false };
   }
 
   const { data, error } = await client
@@ -338,8 +356,22 @@ export async function createOrUpdateSupplier(
     })
     .select("id,name,phone,notes,created_at")
     .single();
-  if (error) throw error;
-  return mapSupplierRow(data as Record<string, unknown>);
+  if (error) {
+    if (isUniqueViolation(error)) {
+      const racedMatch = await findExisting();
+      if (racedMatch) {
+        return {
+          supplier: await updateSupplier(String(racedMatch.id)),
+          created: false,
+        };
+      }
+    }
+    throw error;
+  }
+  return {
+    supplier: mapSupplierRow(data as Record<string, unknown>),
+    created: true,
+  };
 }
 
 export async function recordSupplierPrice(
@@ -434,6 +466,16 @@ export async function getPublicLoyaltyStatus(
 ): Promise<PublicLoyaltyStatus | null> {
   const shop = await resolvePublicShopId(shopSlug);
   if (!shop) return null;
+
+  if (!shop.loyaltyEnabled) {
+    return {
+      loyaltyEnabled: false,
+      pointsPer100Inr: 0,
+      pointValuePaise: 0,
+      pointsBalance: 0,
+      rewards: [],
+    };
+  }
 
   const client = createServiceClient();
   const { data: rewardsData, error: rewardsError } = await client
@@ -574,7 +616,35 @@ async function fetchLoyaltySummary(
     };
   });
 
-  const accountById = new Map(accounts.map((acct) => [acct.id, acct]));
+  const accountMetaById = new Map(
+    accounts.map((acct) => [
+      acct.id,
+      { customerPhone: acct.customerPhone, buyerName: acct.buyerName },
+    ]),
+  );
+
+  const missingAccountIds = Array.from(
+    new Set(
+      (txRes.data ?? [])
+        .map((row) => String((row as Record<string, unknown>).account_id))
+        .filter((id) => !accountMetaById.has(id)),
+    ),
+  );
+
+  if (missingAccountIds.length > 0) {
+    const { data: missingRows, error: missingError } = await client
+      .from("customer_loyalty_accounts")
+      .select("id,customer_phone,buyer_name")
+      .eq("shop_id", shopId)
+      .in("id", missingAccountIds);
+    if (missingError) throw missingError;
+    for (const row of (missingRows ?? []) as Array<Record<string, unknown>>) {
+      accountMetaById.set(String(row.id), {
+        customerPhone: String(row.customer_phone ?? ""),
+        buyerName: String(row.buyer_name ?? ""),
+      });
+    }
+  }
 
   const rewards = (rewardsRes.data ?? []).map((row) =>
     mapLoyaltyReward(row as Record<string, unknown>),
@@ -582,7 +652,7 @@ async function fetchLoyaltySummary(
 
   const transactions: LoyaltyTransaction[] = (txRes.data ?? []).map((row) => {
     const r = row as Record<string, unknown>;
-    const acct = accountById.get(String(r.account_id));
+    const acct = accountMetaById.get(String(r.account_id));
     return {
       id: String(r.id),
       accountId: String(r.account_id),
@@ -595,10 +665,23 @@ async function fetchLoyaltySummary(
     };
   });
 
-  const totalPointsOutstanding = accounts.reduce(
+  let totalPointsOutstanding = accounts.reduce(
     (sum, acct) => sum + acct.pointsBalance,
     0,
   );
+  if (accounts.length === 100) {
+    const { data: allBalances, error: balanceError } = await client
+      .from("customer_loyalty_accounts")
+      .select("points_balance")
+      .eq("shop_id", shopId)
+      .limit(10_000);
+    if (balanceError) throw balanceError;
+    totalPointsOutstanding = (allBalances ?? []).reduce(
+      (sum, row) =>
+        sum + Number((row as Record<string, unknown>).points_balance ?? 0),
+      0,
+    );
+  }
 
   return {
     settings: {
@@ -631,19 +714,23 @@ export async function saveCoachSnapshot(
     .insert({
       shop_id: shopId,
       source: snapshot.source,
+      ai_unavailable_reason: snapshot.aiUnavailableReason ?? null,
       payload: snapshot.payload,
     })
-    .select("id,source,payload,created_at")
+    .select("id,source,ai_unavailable_reason,payload,created_at")
     .single();
   if (error) throw error;
   const row = data as Record<string, unknown>;
+  const reason =
+    typeof row.ai_unavailable_reason === "string" &&
+    row.ai_unavailable_reason.length > 0
+      ? row.ai_unavailable_reason
+      : undefined;
   return {
     id: String(row.id),
     source: row.source as "adaption_ai" | "rule_based",
     createdAt: new Date(String(row.created_at)).toISOString(),
-    ...(snapshot.aiUnavailableReason
-      ? { aiUnavailableReason: snapshot.aiUnavailableReason }
-      : {}),
+    ...(reason ? { aiUnavailableReason: reason } : {}),
     payload: snapshot.payload,
   };
 }
@@ -720,7 +807,7 @@ export async function getSellerIntelligence(
     fetchLoyaltySummary(shopId, biSettings),
     client
       .from("ai_coach_snapshots")
-      .select("id,source,payload,created_at")
+      .select("id,source,ai_unavailable_reason,payload,created_at")
       .eq("shop_id", shopId)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -740,25 +827,40 @@ export async function getSellerIntelligence(
   const linesByOrder = new Map<string, SellerOrder["lines"]>();
 
   if (orderIds.length > 0) {
-    const { data: lineData, error: lineError } = await client
-      .from("order_lines")
-      .select("order_id,item_id,name,quantity,unit_price_paise,unit_cost_paise")
-      .in("order_id", orderIds);
-    if (lineError) throw lineError;
+    const ORDER_LINE_BATCH_SIZE = 100;
+    const batches: string[][] = [];
+    for (let i = 0; i < orderIds.length; i += ORDER_LINE_BATCH_SIZE) {
+      batches.push(orderIds.slice(i, i + ORDER_LINE_BATCH_SIZE));
+    }
 
-    for (const row of (lineData ?? []) as Array<Record<string, unknown>>) {
-      const orderId = String(row.order_id);
-      const list = linesByOrder.get(orderId) ?? [];
-      list.push({
-        itemId: String(row.item_id),
-        name: String(row.name),
-        quantity: Number(row.quantity),
-        unitPricePaise: Number(row.unit_price_paise),
-        ...(typeof row.unit_cost_paise === "number"
-          ? { unitCostPaise: row.unit_cost_paise }
-          : {}),
-      });
-      linesByOrder.set(orderId, list);
+    const batchResults = await Promise.all(
+      batches.map(async (batch) => {
+        const { data: lineData, error: lineError } = await client
+          .from("order_lines")
+          .select(
+            "order_id,item_id,name,quantity,unit_price_paise,unit_cost_paise",
+          )
+          .in("order_id", batch);
+        if (lineError) throw lineError;
+        return (lineData ?? []) as Array<Record<string, unknown>>;
+      }),
+    );
+
+    for (const lineRows of batchResults) {
+      for (const row of lineRows) {
+        const orderId = String(row.order_id);
+        const list = linesByOrder.get(orderId) ?? [];
+        list.push({
+          itemId: String(row.item_id),
+          name: String(row.name),
+          quantity: Number(row.quantity),
+          unitPricePaise: Number(row.unit_price_paise),
+          ...(typeof row.unit_cost_paise === "number"
+            ? { unitCostPaise: row.unit_cost_paise }
+            : {}),
+        });
+        linesByOrder.set(orderId, list);
+      }
     }
   }
 
@@ -817,6 +919,11 @@ export async function getSellerIntelligence(
   if (isRecord(coachRes.data)) {
     const parsedCoach = parseAiCoachSuggestion(coachRes.data.payload);
     if (parsedCoach.ok) {
+      const reason =
+        typeof coachRes.data.ai_unavailable_reason === "string" &&
+        coachRes.data.ai_unavailable_reason.length > 0
+          ? coachRes.data.ai_unavailable_reason
+          : undefined;
       coach = {
         id: String(coachRes.data.id),
         source:
@@ -824,6 +931,7 @@ export async function getSellerIntelligence(
             ? "adaption_ai"
             : "rule_based",
         createdAt: new Date(String(coachRes.data.created_at)).toISOString(),
+        ...(reason ? { aiUnavailableReason: reason } : {}),
         payload: parsedCoach.value,
       };
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import type {
   BiSettingsUpdate,
@@ -53,13 +53,36 @@ export function CustomersGrowthPanel({
   onAddMissingItemShortcut,
   onRefreshIntelligence,
 }: CustomersGrowthPanelProps) {
-  const [inactiveDaysInput, setInactiveDaysInput] = useState("");
-  const [pointsRateInput, setPointsRateInput] = useState("");
+  const savedInactiveDays = intelligence?.biSettings.retentionInactiveDays;
+  const savedPointsRate = intelligence?.biSettings.loyaltyPointsPer100Inr;
+
+  const [inactiveDaysInput, setInactiveDaysInput] = useState(() =>
+    savedInactiveDays !== undefined ? String(savedInactiveDays) : "",
+  );
+  const [inactiveDaysError, setInactiveDaysError] = useState<string | null>(null);
+  const [pointsRateInput, setPointsRateInput] = useState(() =>
+    savedPointsRate !== undefined ? String(savedPointsRate) : "",
+  );
+  const [pointsRateError, setPointsRateError] = useState<string | null>(null);
   const [rewardTitle, setRewardTitle] = useState("");
   const [rewardPoints, setRewardPoints] = useState("");
   const [rewardDiscountRupees, setRewardDiscountRupees] = useState("");
   const [rewardMinRupees, setRewardMinRupees] = useState("0");
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (savedInactiveDays !== undefined) {
+      setInactiveDaysInput(String(savedInactiveDays));
+      setInactiveDaysError(null);
+    }
+  }, [savedInactiveDays]);
+
+  useEffect(() => {
+    if (savedPointsRate !== undefined) {
+      setPointsRateInput(String(savedPointsRate));
+      setPointsRateError(null);
+    }
+  }, [savedPointsRate]);
 
   if (loading && !intelligence) {
     return (
@@ -96,7 +119,8 @@ export function CustomersGrowthPanel({
     event.preventDefault();
     setFormError(null);
     const title = rewardTitle.trim();
-    const pts = Number.parseInt(rewardPoints.trim(), 10);
+    const rawPts = rewardPoints.trim();
+    const pts = /^\d+$/.test(rawPts) ? Number(rawPts) : Number.NaN;
     const discRupees = Number.parseFloat(rewardDiscountRupees.trim());
     const minRupees = Number.parseFloat(rewardMinRupees.trim() || "0");
 
@@ -201,40 +225,52 @@ export function CustomersGrowthPanel({
             </p>
           </div>
           <form
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              const rate = Number.parseInt(
-                pointsRateInput || String(biSettings.loyaltyPointsPer100Inr),
-                10,
-              );
-              if (Number.isInteger(rate) && rate >= 0 && rate <= 100) {
-                void onUpdateBiSettings({ loyaltyPointsPer100Inr: rate });
+              const trimmed = pointsRateInput.trim();
+              if (!/^\d+$/.test(trimmed)) {
+                setPointsRateError("Enter a whole number between 0 and 100.");
+                return;
               }
+              const rate = Number(trimmed);
+              if (!Number.isInteger(rate) || rate < 0 || rate > 100) {
+                setPointsRateError("Enter a whole number between 0 and 100.");
+                return;
+              }
+              setPointsRateError(null);
+              void onUpdateBiSettings({ loyaltyPointsPer100Inr: rate });
             }}
-            className="col-span-2 flex items-center justify-between gap-2 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-3 sm:col-span-1"
+            className="col-span-2 flex flex-col gap-1.5 rounded-2xl border border-[#E8D5B9] bg-[#FFF6E9] p-3 sm:col-span-1"
           >
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
-              Pts / ₹100
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={
-                  pointsRateInput !== ""
-                    ? pointsRateInput
-                    : String(biSettings.loyaltyPointsPer100Inr)
-                }
-                onChange={(e) => setPointsRateInput(e.target.value)}
-                className="mt-1 block w-16 rounded-lg border border-[#E8D5B9] bg-[#FFFDF9] px-2 py-1 text-xs font-semibold text-[#30180F]"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={busyAction}
-              className="min-h-8 rounded-lg bg-[#30180F] px-2.5 text-[11px] font-semibold text-[#FFF6E9]"
-            >
-              Update
-            </button>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-semibold uppercase tracking-wider text-[#68412D]">
+                Pts / ₹100
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={pointsRateInput}
+                  onChange={(e) => {
+                    setPointsRateInput(e.target.value);
+                    if (pointsRateError) setPointsRateError(null);
+                  }}
+                  className="mt-1 block w-16 rounded-lg border border-[#E8D5B9] bg-[#FFFDF9] px-2 py-1 text-xs font-semibold text-[#30180F]"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busyAction}
+                className="min-h-8 rounded-lg bg-[#30180F] px-2.5 text-[11px] font-semibold text-[#FFF6E9]"
+              >
+                Update
+              </button>
+            </div>
+            {pointsRateError ? (
+              <p role="alert" className="text-[11px] font-medium text-[#8A2217]">
+                {pointsRateError}
+              </p>
+            ) : null}
           </form>
         </div>
 
@@ -399,42 +435,54 @@ export function CustomersGrowthPanel({
             <p className="mt-1 text-xs text-[#68412D]">{retention.dataNote}</p>
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const days = Number.parseInt(
-                inactiveDaysInput || String(biSettings.retentionInactiveDays),
-                10,
-              );
-              if (Number.isInteger(days) && days >= 1 && days <= 365) {
-                void onUpdateBiSettings({ retentionInactiveDays: days });
-              }
-            }}
-            className="flex items-center gap-2"
-          >
-            <label className="text-[11px] font-semibold text-[#68412D]">
-              Inactive (days)
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={
-                  inactiveDaysInput !== ""
-                    ? inactiveDaysInput
-                    : String(biSettings.retentionInactiveDays)
+          <div className="flex flex-col items-end gap-1">
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = inactiveDaysInput.trim();
+                if (!/^\d+$/.test(trimmed)) {
+                  setInactiveDaysError("Enter a whole number between 1 and 365 days.");
+                  return;
                 }
-                onChange={(e) => setInactiveDaysInput(e.target.value)}
-                className="ml-1.5 w-16 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-1 text-xs font-semibold text-[#30180F]"
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={busyAction}
-              className="min-h-8 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 text-[11px] font-semibold text-[#30180F]"
+                const days = Number(trimmed);
+                if (!Number.isInteger(days) || days < 1 || days > 365) {
+                  setInactiveDaysError("Enter a whole number between 1 and 365 days.");
+                  return;
+                }
+                setInactiveDaysError(null);
+                void onUpdateBiSettings({ retentionInactiveDays: days });
+              }}
+              className="flex items-center gap-2"
             >
-              Apply
-            </button>
-          </form>
+              <label className="text-[11px] font-semibold text-[#68412D]">
+                Inactive (days)
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={inactiveDaysInput}
+                  onChange={(e) => {
+                    setInactiveDaysInput(e.target.value);
+                    if (inactiveDaysError) setInactiveDaysError(null);
+                  }}
+                  className="ml-1.5 w-16 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2 py-1 text-xs font-semibold text-[#30180F]"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={busyAction}
+                className="min-h-8 rounded-lg border border-[#E8D5B9] bg-[#FFF6E9] px-2.5 text-[11px] font-semibold text-[#30180F]"
+              >
+                Apply
+              </button>
+            </form>
+            {inactiveDaysError ? (
+              <p role="alert" className="text-xs font-medium text-[#8A2217]">
+                {inactiveDaysError}
+              </p>
+            ) : null}
+          </div>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
