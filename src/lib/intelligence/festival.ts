@@ -1,3 +1,4 @@
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 import type {
   FestivalDemandSuggestion,
   FestivalDemandSummary,
@@ -155,7 +156,7 @@ export function computeFestivalDemand(
   const upcomingFestivals = getUpcomingFestivals(now);
   const nowMs = now.getTime();
   const confirmed = orders.filter((order) => {
-    if (order.status !== "confirmed") return false;
+    if (!isAcceptedOrderStatus(order.status)) return false;
     const ts = Date.parse(order.createdAt);
     return Number.isFinite(ts) && ts <= nowMs;
   });

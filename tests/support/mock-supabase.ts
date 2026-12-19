@@ -238,6 +238,45 @@ async function handleRpc(
       );
       return res.rows[0]?.result ?? null;
     }
+    case "checkout_order_v4": {
+      const res = await db.query<{ result: unknown }>(
+        `select public.checkout_order_v4(
+          $1, $2::uuid, $3, $4::jsonb, $5, $6, $7, $8, $9, $10, $11, $12::uuid, $13, $14::uuid, $15
+        ) as result`,
+        [
+          body.p_shop_slug,
+          body.p_idempotency_key,
+          body.p_request_hash,
+          JSON.stringify(body.p_items ?? []),
+          body.p_buyer_name,
+          body.p_flat_number,
+          body.p_payment_method,
+          body.p_fulfillment_type ?? "delivery",
+          body.p_pickup_slot ?? "",
+          body.p_buyer_note ?? "",
+          body.p_buyer_phone ?? "",
+          body.p_loyalty_reward_id ?? null,
+          body.p_redeem_points ?? 0,
+          body.p_loyalty_capability ?? null,
+          body.p_verified_phone ?? null,
+        ],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "loyalty_status_by_capability": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.loyalty_status_by_capability($1, $2::uuid, $3) as result",
+        [body.p_shop_slug, body.p_capability, body.p_verified_phone ?? null],
+      );
+      return res.rows[0]?.result ?? null;
+    }
+    case "advance_order_status": {
+      const res = await db.query<{ result: unknown }>(
+        "select public.advance_order_status($1, $2::uuid, $3::uuid, $4) as result",
+        [body.p_shop_slug, body.p_owner_user_id, body.p_order_id, body.p_target_status],
+      );
+      return res.rows[0]?.result ?? null;
+    }
     default:
       throw new Error(`Unsupported mock RPC: ${fnName}`);
   }

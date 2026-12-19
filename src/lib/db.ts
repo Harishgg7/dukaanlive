@@ -18,7 +18,7 @@ import type {
   ShopSettings,
   ShopSettingsUpdate,
 } from "@/lib/contracts";
-import { parseOrderStatusSnapshot } from "@/lib/orderStatus";
+import { isOrderStatus, parseOrderStatusSnapshot } from "@/lib/orderStatus";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isUuid } from "@/lib/validation";
 
@@ -699,7 +699,10 @@ export type CheckoutOutcome =
         | "loyalty_phone_required"
         | "insufficient_loyalty_points"
         | "loyalty_reward_invalid"
-        | "loyalty_min_order_not_met";
+        | "loyalty_min_order_not_met"
+        | "loyalty_phone_verification_required"
+        | "loyalty_capability_required"
+        | "loyalty_capability_invalid";
     };
 
 export type CheckoutInput = {
@@ -716,6 +719,9 @@ export type CheckoutInput = {
   buyerPhone?: string;
   loyaltyRewardId?: string;
   redeemPoints?: number;
+  /** Receipt capability proving ownership of `buyerPhone`'s points. */
+  loyaltyCapability?: string;
+  verifiedPhone?: string | null;
 };
 
 export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutcome> {
@@ -723,7 +729,7 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
   const usesLoyalty =
     Boolean(input.loyaltyRewardId) || (input.redeemPoints ?? 0) > 0;
   const { data, error } = usesLoyalty
-    ? await client.rpc("checkout_order_v3", {
+    ? await client.rpc("checkout_order_v4", {
         p_shop_slug: input.shopSlug,
         p_idempotency_key: input.idempotencyKey,
         p_request_hash: input.requestHash,
@@ -737,6 +743,8 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
         p_buyer_phone: input.buyerPhone ?? "",
         p_loyalty_reward_id: input.loyaltyRewardId ?? null,
         p_redeem_points: input.redeemPoints ?? 0,
+        p_loyalty_capability: input.loyaltyCapability ?? null,
+        p_verified_phone: input.verifiedPhone ?? null,
       })
     : await client.rpc("checkout_order_v2", {
         p_shop_slug: input.shopSlug,
@@ -782,6 +790,9 @@ export async function checkoutOrder(input: CheckoutInput): Promise<CheckoutOutco
       case "insufficient_loyalty_points":
       case "loyalty_reward_invalid":
       case "loyalty_min_order_not_met":
+      case "loyalty_phone_verification_required":
+      case "loyalty_capability_required":
+      case "loyalty_capability_invalid":
         return { status: "loyalty_error", code: data.error };
       default:
         throw new Error("unexpected_checkout_error");
@@ -916,9 +927,8 @@ function parseOrderAction(data: unknown): OrderActionOutcome {
     typeof order.createdAt !== "string" ||
     (order.paymentMethod !== "upi" && order.paymentMethod !== "cod") ||
     (order.paymentStatus !== "unpaid" && order.paymentStatus !== "paid") ||
-    (order.status !== "pending" &&
-      order.status !== "confirmed" &&
-      order.status !== "rejected")
+    (order.paymentStatus !== "unpaid" && order.paymentStatus !== "paid") ||
+    !isOrderStatus(order.status)
   ) {
     throw new Error("invalid_order_result");
   }
@@ -1000,6 +1010,23 @@ export async function rejectOrder(
     p_shop_slug: shopSlug,
     p_owner_user_id: ownerUserId,
     p_order_id: orderId,
+  });
+  if (error) throw error;
+  return parseOrderAction(data);
+}
+
+export async function advanceOrderStatus(
+  shopSlug: string,
+  ownerUserId: string,
+  orderId: string,
+  targetStatus: "ready_for_pickup" | "completed",
+): Promise<OrderActionOutcome> {
+  const client = createServiceClient();
+  const { data, error } = await client.rpc("advance_order_status", {
+    p_shop_slug: shopSlug,
+    p_owner_user_id: ownerUserId,
+    p_order_id: orderId,
+    p_target_status: targetStatus,
   });
   if (error) throw error;
   return parseOrderAction(data);

@@ -60,6 +60,11 @@ import {
   toggleLoyaltyRewardApi,
 } from "./biApi";
 import { CostsSuppliersPanel } from "./CostsSuppliersPanel";
+import {
+  createLoadGate,
+  intelligenceTriggerKey,
+  shouldLoadIntelligence,
+} from "./dashboardLoad";
 import { CustomersGrowthPanel } from "./CustomersGrowthPanel";
 import { InsightsPanel } from "./InsightsPanel";
 import {
@@ -129,7 +134,7 @@ export function SellerDashboard() {
   const [soundAlertsEnabled, setSoundAlertsEnabled] = useState(false);
 
   const [busyOrderIds, setBusyOrderIds] = useState<
-    Record<string, "confirm" | "reject" | "payment" | undefined>
+    Record<string, "confirm" | "reject" | "ready_for_pickup" | "complete" | "payment" | undefined>
   >({});
   const [orderErrors, setOrderErrors] = useState<
     Record<string, string | undefined>
@@ -167,8 +172,42 @@ export function SellerDashboard() {
   const orderIdsRef = useRef(orderIds);
   orderIdsRef.current = orderIds;
   const prevPendingCountRef = useRef<number | null>(null);
+
+  // Fixture-only BI inputs, read through a ref so the loaders stay
+  // identity-stable. Reading them from the closure would rebuild the loaders on
+  // every fixture edit, re-run the mount effect and fetch the shop again.
+  const fixtureStateRef = useRef({
+    biSettings: fixtureBiSettings,
+    expenses: fixtureExpenses,
+    suppliers: fixtureSuppliers,
+    supplierPrices: fixtureSupplierPrices,
+    rewards: fixtureRewards,
+    coach: fixtureCoach,
+  });
+  fixtureStateRef.current = {
+    biSettings: fixtureBiSettings,
+    expenses: fixtureExpenses,
+    suppliers: fixtureSuppliers,
+    supplierPrices: fixtureSupplierPrices,
+    rewards: fixtureRewards,
+    coach: fixtureCoach,
+  };
+
+  // False after unmount, so no late response writes to a dead component.
+  const mountedRef = useRef(true);
   // Discards a seller-dashboard response that a newer load has superseded.
-  const loadSeqRef = useRef(0);
+  const loadGateRef = useRef(createLoadGate());
+  // Discards an intelligence response that a newer request superseded.
+  const intelligenceSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGateRef.current.invalidate();
+      intelligenceSeqRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -181,40 +220,57 @@ export function SellerDashboard() {
     }
   }, []);
 
+  /**
+   * Stable on purpose: no dependency array entries, because everything it needs
+   * is read from a ref at call time. `[]` deps are what break the feedback loop
+   * (load -> setShop -> new callback -> effect -> load -> ...).
+   */
   const loadIntelligence = useCallback(async () => {
-    if (!shop) return;
-    if (mode === "fixture") {
+    const currentShop = shopRef.current;
+    const currentMode = modeRef.current;
+    if (!currentShop) return;
+
+    if (currentMode === "fixture") {
+      const fixture = fixtureStateRef.current;
       setBiError(null);
       const computed = computeSellerIntelligence({
-        items: shop.menu.items,
-        orders: shop.orders,
-        expenses: fixtureExpenses,
+        items: currentShop.menu.items,
+        orders: currentShop.orders,
+        expenses: fixture.expenses,
         demandRequests: [],
-        suppliers: fixtureSuppliers,
-        supplierPrices: fixtureSupplierPrices,
+        suppliers: fixture.suppliers,
+        supplierPrices: fixture.supplierPrices,
         loyalty: {
           settings: {
-            loyaltyEnabled: fixtureBiSettings.loyaltyEnabled,
-            loyaltyPointsPer100Inr: fixtureBiSettings.loyaltyPointsPer100Inr,
-            loyaltyPointValuePaise: fixtureBiSettings.loyaltyPointValuePaise,
+            loyaltyEnabled: fixture.biSettings.loyaltyEnabled,
+            loyaltyPointsPer100Inr: fixture.biSettings.loyaltyPointsPer100Inr,
+            loyaltyPointValuePaise: fixture.biSettings.loyaltyPointValuePaise,
           },
           totalPointsOutstanding: 0,
           accounts: [],
-          rewards: fixtureRewards,
+          rewards: fixture.rewards,
           transactions: [],
         },
-        biSettings: fixtureBiSettings,
-        coach: fixtureCoach,
+        biSettings: fixture.biSettings,
+        coach: fixture.coach,
         isSampleData: true,
       });
       setIntelligence(computed);
       return;
     }
 
-    if (mode !== "live") return;
+    if (currentMode !== "live") return;
+
+    const requestSeq = intelligenceSeqRef.current + 1;
+    intelligenceSeqRef.current = requestSeq;
+
     setBiLoading(true);
     setBiError(null);
-    const result = await fetchSellerIntelligence(shop.menu.slug);
+    const result = await fetchSellerIntelligence(currentShop.menu.slug);
+
+    // Superseded by a newer intelligence request, or unmounted: drop it.
+    if (!mountedRef.current || intelligenceSeqRef.current !== requestSeq) return;
+
     if (result.kind === "ok") {
       setIntelligence(result.data);
     } else if (result.kind === "unauthenticated") {
@@ -223,16 +279,7 @@ export function SellerDashboard() {
       setBiError(sellerResultMessage(result));
     }
     setBiLoading(false);
-  }, [
-    shop,
-    mode,
-    fixtureExpenses,
-    fixtureSuppliers,
-    fixtureSupplierPrices,
-    fixtureRewards,
-    fixtureBiSettings,
-    fixtureCoach,
-  ]);
+  }, []);
 
   const refreshFixtureInPlace = useCallback(() => {
     setLoadError(null);
@@ -243,6 +290,11 @@ export function SellerDashboard() {
     void loadIntelligence();
   }, [loadIntelligence]);
 
+  /**
+   * Stable for the same reason as `loadIntelligence`. Drafts, orders and the
+   * current mode come from refs, so a refresh keeps unsaved edits exactly as the
+   * seller left them and a mount effect can never re-trigger itself.
+   */
   const loadShop = useCallback(
     async (options?: {
       isRefresh?: boolean;
@@ -270,14 +322,16 @@ export function SellerDashboard() {
         setLoadError(null);
       }
 
-      const requestSeq = loadSeqRef.current + 1;
-      loadSeqRef.current = requestSeq;
+      const requestSeq = loadGateRef.current.begin();
 
       const result = await fetchSellerShop();
 
-      // A newer load started while this one was in flight: drop the stale
-      // response so an older snapshot can never overwrite a newer one.
-      if (loadSeqRef.current !== requestSeq) return;
+      // A newer load started while this one was in flight, or the dashboard is
+      // gone: drop the stale response so an older snapshot can never overwrite
+      // a newer one.
+      if (!mountedRef.current || !loadGateRef.current.isCurrent(requestSeq)) {
+        return;
+      }
 
       if (result.kind === "ok") {
         setMode("live");
@@ -335,21 +389,42 @@ export function SellerDashboard() {
     [refreshFixtureInPlace],
   );
 
+  // Mount-only: `loadShop` is stable, so this can never re-fire on its own.
   useEffect(() => {
     void loadShop();
   }, [loadShop]);
 
+  const intelligenceKey = intelligenceTriggerKey({
+    shopSlug: shop?.menu.slug ?? null,
+    mode,
+    activeTab,
+  });
+
   useEffect(() => {
     if (
-      shop &&
-      (mode === "fixture" ||
-        activeTab === "insights" ||
-        activeTab === "customers" ||
-        activeTab === "supply")
+      !shouldLoadIntelligence({
+        shopSlug: shopRef.current?.menu.slug ?? null,
+        mode,
+        activeTab,
+      })
     ) {
-      void loadIntelligence();
+      return;
     }
-  }, [shop, mode, activeTab, loadIntelligence]);
+    void loadIntelligence();
+  }, [
+    intelligenceKey,
+    mode,
+    activeTab,
+    loadIntelligence,
+    // Fixture mode recomputes locally when its own inputs change.
+    fixtureExpenses,
+    fixtureSuppliers,
+    fixtureSupplierPrices,
+    fixtureRewards,
+    fixtureBiSettings,
+    fixtureCoach,
+  ]);
+
 
   const handlePolledOrders = useCallback((orders: SellerOrder[]) => {
     // Orders only: the menu and every unsaved draft stay exactly as they are.
@@ -1038,7 +1113,10 @@ export function SellerDashboard() {
     });
   }
 
-  async function handleOrderAction(orderId: string, action: "confirm" | "reject") {
+  async function handleOrderAction(
+    orderId: string,
+    action: "confirm" | "reject" | "ready_for_pickup" | "complete",
+  ) {
     if (!shop) return;
 
     setBusyOrderIds((previous) => ({ ...previous, [orderId]: action }));

@@ -25,6 +25,10 @@ function statusPillClass(status: OrderStatus): string {
       return "border border-[#ebd7b0] bg-[#fdf5e4] text-[#7a5417]";
     case "confirmed":
       return "border border-[#b9dcc7] bg-[#e9f5ee] text-[#12402b]";
+    case "ready_for_pickup":
+      return "border border-[#12402b] bg-[#d8ecdf] text-[#12402b]";
+    case "completed":
+      return "border border-[#12402b]/30 bg-[#eef5f0] text-[#12402b]";
     case "rejected":
       return "border border-[#eabfb9] bg-[#fbeae7] text-[#8a3524]";
   }
@@ -36,6 +40,10 @@ function statusLabel(status: OrderStatus): string {
       return "Waiting for the shop";
     case "confirmed":
       return "Confirmed";
+    case "ready_for_pickup":
+      return "Ready for pickup";
+    case "completed":
+      return "Completed";
     case "rejected":
       return "Not accepted";
   }
@@ -47,6 +55,10 @@ function statusDetail(status: OrderStatus): string {
       return "The shop has received this order and has not confirmed it yet. Reload this page to see the latest status.";
     case "confirmed":
       return "The shop accepted this order and is preparing it. Reload this page if anything changes.";
+    case "ready_for_pickup":
+      return "Your order is ready. Collect it from the shop, or hand over to the delivery partner if you chose delivery.";
+    case "completed":
+      return "This order is complete. Thank you for ordering from the shop.";
     case "rejected":
       return "The shop could not accept this order. Contact the shop directly if you need the reason.";
   }
@@ -238,7 +250,7 @@ export function OrderStatusView({
           </section>
         ) : null}
 
-        {state.kind === "ok" && state.snapshot.status === "confirmed" && state.payment ? (
+        {state.kind === "ok" && state.payment ? (
           <ConfirmedUpiPayment {...state.payment} shopName={state.snapshot.shopName} reference={state.snapshot.reference} />
         ) : null}
 

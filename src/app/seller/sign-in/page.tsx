@@ -75,9 +75,17 @@ export default function SellerSignInPage() {
             </div>
 
             <div>
-              <label htmlFor="password" className="block text-sm font-medium">
-                Password
-              </label>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="password" className="block text-sm font-medium">
+                  Password
+                </label>
+                <Link
+                  href="/seller/forgot-password"
+                  className="text-xs font-semibold text-brand-strong underline decoration-brand/40 underline-offset-4"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <input
                 id="password"
                 name="password"

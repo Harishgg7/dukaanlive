@@ -460,9 +460,11 @@ function mapLoyaltyReward(row: Record<string, unknown>): LoyaltyReward {
   };
 }
 
+/** Public rewards; balances require an Auth-verified phone and matching receipt. */
 export async function getPublicLoyaltyStatus(
   shopSlug: string,
-  buyerPhone: string | null,
+  capability: string | null,
+  verifiedPhone: string | null = null,
 ): Promise<PublicLoyaltyStatus | null> {
   const shop = await resolvePublicShopId(shopSlug);
   if (!shop) return null;
@@ -478,6 +480,28 @@ export async function getPublicLoyaltyStatus(
   }
 
   const client = createServiceClient();
+
+  if (capability && verifiedPhone) {
+    const { data, error } = await client.rpc("loyalty_status_by_capability", {
+      p_shop_slug: shopSlug,
+      p_capability: capability,
+      p_verified_phone: verifiedPhone,
+    });
+    if (error) throw error;
+    if (!isRecord(data)) return null;
+
+    const rewards = Array.isArray(data.rewards) ? data.rewards : [];
+    return {
+      loyaltyEnabled: Boolean(data.loyaltyEnabled),
+      pointsPer100Inr: Number(data.pointsPer100Inr ?? 0),
+      pointValuePaise: Number(data.pointValuePaise ?? 0),
+      pointsBalance: Number(data.pointsBalance ?? 0),
+      rewards: rewards
+        .filter(isRecord)
+        .map((reward) => mapLoyaltyReward(reward)),
+    };
+  }
+
   const { data: rewardsData, error: rewardsError } = await client
     .from("loyalty_rewards")
     .select(
@@ -488,25 +512,11 @@ export async function getPublicLoyaltyStatus(
     .order("points_cost", { ascending: true });
   if (rewardsError) throw rewardsError;
 
-  let pointsBalance = 0;
-  if (buyerPhone) {
-    const { data: acct, error: acctError } = await client
-      .from("customer_loyalty_accounts")
-      .select("points_balance")
-      .eq("shop_id", shop.id)
-      .eq("customer_phone", buyerPhone)
-      .maybeSingle();
-    if (acctError) throw acctError;
-    if (isRecord(acct)) {
-      pointsBalance = Number(acct.points_balance ?? 0);
-    }
-  }
-
   return {
     loyaltyEnabled: shop.loyaltyEnabled,
     pointsPer100Inr: shop.pointsPer100Inr,
     pointValuePaise: shop.pointValuePaise,
-    pointsBalance,
+    pointsBalance: 0,
     rewards: (rewardsData ?? []).map((r) =>
       mapLoyaltyReward(r as Record<string, unknown>),
     ),

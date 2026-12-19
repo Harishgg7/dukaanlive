@@ -36,7 +36,7 @@ ShopMenu      { slug; name; revision; items: ShopItem[] }
 MenuChange    { itemId; pricePaise?; stock?; soldOut? }
 MenuProposal  { revision; changes: MenuChange[] }
 PaymentMethod "upi" | "cod"
-OrderStatus   "pending" | "confirmed" | "rejected"
+OrderStatus   "pending" | "confirmed" | "ready_for_pickup" | "completed" | "rejected"
 PaymentStatus "unpaid" | "paid"
 OrderLine     { itemId; name; quantity; unitPricePaise }
 OrderRequest  { idempotencyKey; items: CartLine[]; buyerName; flatNumber; paymentMethod }
@@ -136,7 +136,7 @@ Base: same origin. Error bodies are always `{ "error": string }`.
 | POST | `/api/seller/[shopSlug]/proposals` | `{ text: string }` | `MenuProposal` |
 | POST | `/api/seller/[shopSlug]/publish` | `MenuProposal` | `ShopMenu` |
 | POST | `/api/seller/[shopSlug]/items` | `{ name; description?; pricePaise; stock }` | `ShopMenu` (201) |
-| PATCH | `/api/seller/[shopSlug]/orders/[orderId]` | `{ action: "confirm" \| "reject" }` or `{ paymentStatus: "paid" \| "unpaid" }` | `SellerOrder` |
+| PATCH | `/api/seller/[shopSlug]/orders/[orderId]` | `{ action: "confirm" \| "reject" \| "ready_for_pickup" \| "complete" }` or `{ paymentStatus: "paid" \| "unpaid" }` | `SellerOrder` |
 
 Statuses:
 
@@ -146,7 +146,7 @@ Statuses:
 - `404` unknown shop, order, or a shop the signed-in user does not own. An
   inaccessible shop is indistinguishable from a missing one.
 - `409` business state: stale menu revision, insufficient/out-of-stock item,
-  mismatched idempotency key, confirming a rejected order.
+  mismatched idempotency key, confirming/rejecting an order in the wrong state.
 - `503` missing service: Supabase or Adaption is not configured/unavailable.
 - `403` cross-origin seller write (addition beyond the enumerated statuses; the
   seller routes require a same-origin `Origin` header).
@@ -175,6 +175,14 @@ the public menu or the seller API.
 
 - Checkout creates a **pending** order and does not move stock. Totals come
   from stored prices, never from the client.
+- The lifecycle is `pending -> confirmed -> ready_for_pickup -> completed`, and
+  `pending -> rejected`. Only `confirm` moves stock (once); `ready_for_pickup`
+  and `completed` change fulfilment state only. Payment is independent, and an
+  accepted unpaid UPI order keeps its payment details at every accepted state.
+- Loyalty: a balance is only readable with the buyer's receipt capability
+  (`GET /api/shops/[shopSlug]/loyalty?capability=<uuid>`), and redeeming points
+  requires that capability plus a matching phone verified by Supabase Auth (server-side getUser). A typed phone number
+  alone never reads or spends a balance; guest checkout is unaffected.
 - Confirm re-checks stock under a per-shop Postgres advisory lock, decrements
   each item once, marks sold-out at zero, bumps the shop `revision` and returns
   the order. Retrying confirm does not decrement again; confirming a rejected

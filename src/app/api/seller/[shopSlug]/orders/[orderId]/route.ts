@@ -1,5 +1,6 @@
 import { apiErrorResponse, requireSellerWrite } from "@/lib/api";
 import {
+  advanceOrderStatus,
   confirmOrder,
   rejectOrder,
   setOrderPaymentStatus,
@@ -48,7 +49,16 @@ export async function PATCH(
       const outcome =
         parsed.value.action === "confirm"
           ? await confirmOrder(shopSlug, guard.userId, orderId)
-          : await rejectOrder(shopSlug, guard.userId, orderId);
+          : parsed.value.action === "reject"
+            ? await rejectOrder(shopSlug, guard.userId, orderId)
+            : await advanceOrderStatus(
+                shopSlug,
+                guard.userId,
+                orderId,
+                parsed.value.action === "complete"
+                  ? "completed"
+                  : "ready_for_pickup",
+              );
       return orderOutcomeResponse(outcome);
     }
 

@@ -8,6 +8,7 @@ import type {
   UnsoldStockSummary,
 } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 
 /**
  * Computes a transparent 0–100 Business Health Score across four equal
@@ -44,10 +45,10 @@ export function computeBusinessHealthScore(params: {
     return Number.isFinite(ts) && ts >= cutoff14d && ts <= nowMs;
   });
   const recentConfirmed = recentOrders.filter(
-    (order) => order.status === "confirmed",
+    (order) => isAcceptedOrderStatus(order.status),
   );
   const resolvedCount = orders.filter((o) => o.status !== "pending").length;
-  const confirmedTotal = orders.filter((o) => o.status === "confirmed").length;
+  const confirmedTotal = orders.filter((o) => isAcceptedOrderStatus(o.status)).length;
 
   let salesScore = 0;
   let salesStatus: HealthPillar["status"] = "incomplete_data";

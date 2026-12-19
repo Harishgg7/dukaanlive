@@ -1,3 +1,4 @@
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 import type {
   ProfitAnalysisSummary,
   ProfitItemRow,
@@ -16,7 +17,7 @@ export function computeProfitAnalysis(
   expenses: ShopExpense[],
 ): ProfitAnalysisSummary {
   const itemById = new Map(items.map((item) => [item.id, item]));
-  const confirmedOrders = orders.filter((order) => order.status === "confirmed");
+  const confirmedOrders = orders.filter((order) => isAcceptedOrderStatus(order.status));
 
   let totalRevenuePaise = 0;
   let loyaltyDiscountGivenPaise = 0;

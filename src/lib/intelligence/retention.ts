@@ -1,3 +1,4 @@
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 import type {
   CustomerRetentionRow,
   RetentionPredictorSummary,
@@ -23,7 +24,7 @@ export function computeRetentionInsights(
 ): RetentionPredictorSummary {
   const nowMs = now.getTime();
   const validOrders = orders.filter((order) => {
-    if (order.status !== "confirmed") return false;
+    if (!isAcceptedOrderStatus(order.status)) return false;
     const ts = Date.parse(order.createdAt);
     return Number.isFinite(ts) && ts <= nowMs;
   });

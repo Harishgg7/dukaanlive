@@ -18,11 +18,16 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 export const dynamic = "force-dynamic";
 
 const SIGN_IN_FAILURE = "/seller/sign-in?notice=confirm_failed";
+/** Fixed destination for a password-recovery link; never taken from input. */
+const RECOVERY_TARGET = "/seller/update-password";
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const code = params.get("code");
   const providerError = params.get("error");
+  // The reset action appends a fixed `recovery=1`; the destination itself is a
+  // constant below, so this flag cannot redirect anywhere else.
+  const successTarget = params.get("recovery") === "1" ? RECOVERY_TARGET : "/seller";
 
   const redirectTo = (path: string) =>
     NextResponse.redirect(new URL(path, request.url), 303);
@@ -38,9 +43,9 @@ export async function GET(request: NextRequest) {
     // A re-used link fails to exchange but the browser may already hold a valid
     // session. That session is the honest success signal.
     const { data } = await supabase.auth.getClaims();
-    if (data?.claims) return redirectTo("/seller");
+    if (data?.claims) return redirectTo(successTarget);
     return redirectTo(SIGN_IN_FAILURE);
   }
 
-  return redirectTo("/seller");
+  return redirectTo(successTarget);
 }

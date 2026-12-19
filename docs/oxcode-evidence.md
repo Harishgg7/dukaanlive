@@ -98,3 +98,7 @@ Test coverage worth noting (all executed, not asserted by hand):
   Adaption call was made.
 - Hosted Supabase verification and a live Adaption completion remain pending
   because no credentials are available in this checkout.
+
+## Finals implementation
+
+OxCode implemented the dashboard loading fix, fulfilment states, recovery pages, and initial regression tests in `codex/finals-fulfilment`. Its implementation run completed, but its commit operation was refused. A follow-up hit `trial_exhausted`; Codex then independently corrected the loyalty proof to require a Supabase Auth-verified phone, reviewed the changes, and ran release checks. The commit attribution records OxCode's actual contribution; it does not claim OxCode performed the final security correction. Local OxCode logs are retained outside source control.
