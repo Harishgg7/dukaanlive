@@ -650,8 +650,24 @@ export function parseOrderRequest(value: unknown): ParseResult<OrderRequest> {
     }
   }
 
+  if (value.loyaltyCapability !== undefined && value.loyaltyCapability !== null) {
+    if (!isUuid(value.loyaltyCapability)) {
+      return { ok: false, error: "loyalty_capability_invalid" };
+    }
+    result.loyaltyCapability = value.loyaltyCapability;
+  }
+
   if (result.loyaltyRewardId && result.redeemPoints && result.redeemPoints > 0) {
     return { ok: false, error: "loyalty_redemption_conflict" };
+  }
+
+  // Spending points always needs the receipt capability that proves ownership
+  // of the phone. A typed phone number alone is never enough.
+  if (
+    (result.loyaltyRewardId || (result.redeemPoints ?? 0) > 0) &&
+    !result.loyaltyCapability
+  ) {
+    return { ok: false, error: "loyalty_capability_required" };
   }
 
   return { ok: true, value: result };
@@ -959,7 +975,7 @@ export function validateProposalAgainstMenu(
 }
 
 export type SellerOrderPatch =
-  | { action: "confirm" | "reject" }
+  | { action: "confirm" | "reject" | "ready_for_pickup" | "complete" }
   | { paymentStatus: PaymentStatus };
 
 /** Validates the PATCH body: exactly one action or one payment status. */
@@ -971,7 +987,12 @@ export function parseSellerOrderPatch(value: unknown): ParseResult<SellerOrderPa
   if (hasAction === hasPaymentStatus) return { ok: false, error: "patch_invalid" };
 
   if (hasAction) {
-    if (value.action !== "confirm" && value.action !== "reject") {
+    if (
+      value.action !== "confirm" &&
+      value.action !== "reject" &&
+      value.action !== "ready_for_pickup" &&
+      value.action !== "complete"
+    ) {
       return { ok: false, error: "action_invalid" };
     }
     return { ok: true, value: { action: value.action } };
@@ -1012,6 +1033,9 @@ export function canonicalOrderRequestJson(request: OrderRequest): string {
   }
   if (request.redeemPoints !== undefined) {
     payload.redeemPoints = request.redeemPoints;
+  }
+  if (request.loyaltyCapability !== undefined) {
+    payload.loyaltyCapability = request.loyaltyCapability;
   }
   return JSON.stringify(payload);
 }

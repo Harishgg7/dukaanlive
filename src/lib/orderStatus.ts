@@ -47,10 +47,59 @@ export const ORDER_STATUS_ROBOTS = {
 /** The status URL itself is the secret, so it must never travel as a referrer. */
 export const ORDER_STATUS_REFERRER = "no-referrer" as const;
 
-const ORDER_STATUSES: readonly OrderStatus[] = ["pending", "confirmed", "rejected"];
+/** Every status the order lifecycle can hold, in progression order. */
+export const ORDER_STATUSES: readonly OrderStatus[] = [
+  "pending",
+  "confirmed",
+  "ready_for_pickup",
+  "completed",
+  "rejected",
+];
 
-function isOrderStatus(value: unknown): value is OrderStatus {
+/**
+ * Statuses that count as an accepted order: the shop took it, so its units and
+ * money are real. `pending` is not accepted yet; `rejected` never was.
+ */
+export const ACCEPTED_ORDER_STATUSES: readonly OrderStatus[] = [
+  "confirmed",
+  "ready_for_pickup",
+  "completed",
+];
+
+/**
+ * Statuses the kitchen still has to prepare. `completed` is already handed
+ * over and `pending` has not been accepted yet.
+ */
+export const PREPARING_ORDER_STATUSES: readonly OrderStatus[] = [
+  "confirmed",
+  "ready_for_pickup",
+];
+
+export function isOrderStatus(value: unknown): value is OrderStatus {
   return typeof value === "string" && ORDER_STATUSES.includes(value as OrderStatus);
+}
+
+export function isAcceptedOrderStatus(status: OrderStatus): boolean {
+  return ACCEPTED_ORDER_STATUSES.includes(status);
+}
+
+export function isPreparingOrderStatus(status: OrderStatus): boolean {
+  return PREPARING_ORDER_STATUSES.includes(status);
+}
+
+/** The next fulfilment step, or null when the order cannot move forward. */
+export function nextOrderStatus(status: OrderStatus): OrderStatus | null {
+  switch (status) {
+    case "pending":
+      return "confirmed";
+    case "confirmed":
+      return "ready_for_pickup";
+    case "ready_for_pickup":
+      return "completed";
+    case "completed":
+    case "rejected":
+      return null;
+  }
 }
 
 function isShortText(value: unknown, maxLength: number): value is string {
@@ -91,13 +140,17 @@ export function parseOrderStatusSnapshot(value: unknown): OrderStatusSnapshot | 
   };
 }
 
-/** Human label for the three seller-driven order states. */
+/** Human label for every seller-driven order state. */
 export function orderStatusLabel(status: OrderStatus): string {
   switch (status) {
     case "pending":
       return "Waiting for the shop";
     case "confirmed":
       return "Confirmed";
+    case "ready_for_pickup":
+      return "Ready for pickup";
+    case "completed":
+      return "Completed";
     case "rejected":
       return "Not accepted";
   }
@@ -110,6 +163,10 @@ export function orderStatusDetail(status: OrderStatus): string {
       return "The shop has received your order and will confirm it shortly. This page updates when they do.";
     case "confirmed":
       return "The shop accepted your order and is preparing it. Keep this link to check again.";
+    case "ready_for_pickup":
+      return "Your order is ready. Collect it from the shop, or hand over to the delivery partner if you chose delivery.";
+    case "completed":
+      return "This order is complete. Thank you for ordering from the shop.";
     case "rejected":
       return "The shop could not accept this order. Contact the shop directly if you need details.";
   }

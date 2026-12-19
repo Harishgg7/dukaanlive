@@ -1,3 +1,4 @@
+import { getVerifiedBuyerPhone } from "@/lib/supabase/server";
 import { createHash } from "node:crypto";
 
 import { apiErrorResponse, rateLimitResponse } from "@/lib/api";
@@ -57,6 +58,8 @@ export async function POST(
       buyerPhone: parsed.value.buyerPhone,
       loyaltyRewardId: parsed.value.loyaltyRewardId,
       redeemPoints: parsed.value.redeemPoints,
+      loyaltyCapability: parsed.value.loyaltyCapability,
+      verifiedPhone: await getVerifiedBuyerPhone(),
     });
 
     switch (outcome.status) {

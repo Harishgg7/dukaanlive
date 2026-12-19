@@ -769,7 +769,11 @@ export function applyOrderPatchToFixture(
   }
 
   if (patch.action === "reject") {
-    if (currentOrder.status === "confirmed") {
+    // Only a pending order can be rejected; an accepted one cannot be undone.
+    if (currentOrder.status === "rejected") {
+      return { ok: true, shop, order: currentOrder };
+    }
+    if (currentOrder.status !== "pending") {
       return { ok: false, code: "invalid_state" };
     }
     const updatedOrder: SellerOrder = { ...currentOrder, status: "rejected" };
@@ -781,14 +785,37 @@ export function applyOrderPatchToFixture(
     };
   }
 
-  // action === "confirm"
-  if (currentOrder.status === "rejected") {
-    return { ok: false, code: "invalid_state" };
+  if (patch.action === "ready_for_pickup" || patch.action === "complete") {
+    const target: SellerOrder["status"] =
+      patch.action === "complete" ? "completed" : "ready_for_pickup";
+    if (currentOrder.status === target) {
+      return { ok: true, shop, order: currentOrder };
+    }
+    const allowedFrom =
+      target === "completed" ? "ready_for_pickup" : "confirmed";
+    if (currentOrder.status !== allowedFrom) {
+      return { ok: false, code: "invalid_state" };
+    }
+    const updatedOrder: SellerOrder = { ...currentOrder, status: target };
+    const nextOrders = shop.orders.map((o, idx) => (idx === orderIndex ? updatedOrder : o));
+    // Fulfilment progress never moves stock or the menu revision.
+    return {
+      ok: true,
+      shop: { ...shop, orders: nextOrders },
+      order: updatedOrder,
+    };
   }
+
+  // action === "confirm"
   if (currentOrder.status === "confirmed") {
     // Idempotent confirm in DB returns the order without decrementing again.
     return { ok: true, shop, order: currentOrder };
   }
+  if (currentOrder.status !== "pending") {
+    // rejected, ready_for_pickup or completed: stock must never move twice.
+    return { ok: false, code: "invalid_state" };
+  }
+
 
   const itemById = new Map(shop.menu.items.map((item) => [item.id, item]));
   for (const line of currentOrder.lines) {

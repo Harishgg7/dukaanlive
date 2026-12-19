@@ -266,7 +266,10 @@ describe("Business Intelligence & Loyalty HTTP routes", () => {
       { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
     );
     assert.equal(orderRes.status, 200);
-    const receipt = (await orderRes.json()) as { orderId: string };
+    const receipt = (await orderRes.json()) as {
+      orderId: string;
+      statusUrl?: string;
+    };
 
     await runWithSellerSession(OWNER_ID, () =>
       patchSellerOrder(
@@ -290,13 +293,41 @@ describe("Business Intelligence & Loyalty HTTP routes", () => {
       { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
     );
     assert.equal(loyaltyLookup.status, 200);
-    const loyaltyBody = (await loyaltyLookup.json()) as Record<string, unknown> & {
+
+    // A phone number on its own must never expose a balance.
+    const phoneBody = (await loyaltyLookup.json()) as {
       pointsBalance: number;
       rewards: Array<{ id: string }>;
     };
-    assert.equal(loyaltyBody.pointsBalance, 6);
+    assert.equal(phoneBody.pointsBalance, 0);
+    assert.equal(phoneBody.rewards.length, 1);
+
+    // Only the buyer's own receipt capability reads that buyer's balance.
+    const capability = receipt.statusUrl?.split("/o/")[1] ?? "";
+    assert.equal(capability.length > 0, true);
+    const capabilityLookup = await getPublicLoyalty(
+      new Request(
+        `${ORIGIN}/api/shops/${SHOP_SLUG}/loyalty?capability=${capability}`,
+      ),
+      { params: Promise.resolve({ shopSlug: SHOP_SLUG }) },
+    );
+    assert.equal(capabilityLookup.status, 200);
+    const loyaltyBody = (await capabilityLookup.json()) as Record<string, unknown> & {
+      pointsBalance: number;
+      rewards: Array<{ id: string }>;
+    };
+    assert.equal(loyaltyBody.pointsBalance, 0);
     assert.equal(loyaltyBody.rewards.length, 1);
     assert.equal("buyerName" in loyaltyBody, false);
+    const forgedRedemption = await postPublicOrder(
+      jsonRequest(`/api/shops/${SHOP_SLUG}/orders`, "POST", {
+        idempotencyKey: uuid(199), items: [{ itemId: coffee!.id, quantity: 1 }],
+        buyerName: "Attacker", flatNumber: "X-1", paymentMethod: "cod",
+        buyerPhone: "+919877776666", redeemPoints: 1, loyaltyCapability: capability,
+        verifiedPhone: "+919877776666",
+      }), { params: Promise.resolve({ shopSlug: SHOP_SLUG }) });
+    assert.ok([400, 409].includes(forgedRedemption.status));
+
 
     // Unknown itemId on supplier quote must be rejected with 400 unknown_item
     const badSupplierQuote = await runWithSellerSession(OWNER_ID, () =>

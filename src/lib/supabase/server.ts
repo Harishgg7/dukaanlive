@@ -57,3 +57,16 @@ export async function getSellerSession(): Promise<SellerSession> {
     return { status: "unauthenticated" };
   }
 }
+
+/** Phone ownership comes only from Supabase Auth, never buyer input. */
+export async function getVerifiedBuyerPhone(): Promise<string | null> {
+  try {
+    const client = await createSupabaseServerClient();
+    if (!client) return null;
+    const { data, error } = await client.auth.getUser();
+    const user = data?.user;
+    if (error || !user?.phone_confirmed_at || !user.phone) return null;
+    const phone = "+" + user.phone.replace(/\D/g, "");
+    return /^\+[1-9][0-9]{7,14}$/.test(phone) ? phone : null;
+  } catch { return null; }
+}

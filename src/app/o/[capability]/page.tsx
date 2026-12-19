@@ -7,6 +7,7 @@ import {
 } from "@/features/order-status/OrderStatusView";
 import { getOrderStatusByCapability, getOrderUpiPayment } from "@/lib/db";
 import {
+  isAcceptedOrderStatus,
   isOrderCapability,
   ORDER_STATUS_REFERRER,
   ORDER_STATUS_ROBOTS,
@@ -52,7 +53,7 @@ export default async function OrderStatusPage({
       state = { kind: "invalid" };
     } else {
       // A payment lookup failure should not hide the order's status.
-      const payment = snapshot.status === "confirmed"
+      const payment = isAcceptedOrderStatus(snapshot.status)
         ? await getOrderUpiPayment(capability).catch(() => null)
         : null;
       state = { kind: "ok", snapshot, payment };

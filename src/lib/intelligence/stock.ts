@@ -1,3 +1,4 @@
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 import type {
   SellerOrder,
   ShopItem,
@@ -22,7 +23,7 @@ export function computeUnsoldStock(
   const unitsSoldByItem = new Map<string, number>();
 
   for (const order of orders) {
-    if (order.status !== "confirmed") continue;
+    if (!isAcceptedOrderStatus(order.status)) continue;
     const orderMs = Date.parse(order.createdAt);
     if (!Number.isFinite(orderMs) || orderMs < cutoffMs || orderMs > nowMs) continue;
 

@@ -939,7 +939,7 @@ export function Checkout({
                     ) : loyaltyStatus && loyaltyStatus.loyaltyEnabled ? (
                       <div className="mt-2.5 rounded-xl border border-[#c7dbce] bg-[#eef5f0] p-3 text-xs text-[#12402b]">
                         <p className="font-semibold">
-                          Loyalty balance: {loyaltyStatus.pointsBalance} pts
+                          Loyalty balance: {loyaltyStatus.pointsBalance} pts · Verified phone ownership is required to view or redeem points.
                           {loyaltyStatus.pointsPer100Inr > 0
                             ? ` · Earn ${loyaltyStatus.pointsPer100Inr} pts/₹100`
                             : ""}

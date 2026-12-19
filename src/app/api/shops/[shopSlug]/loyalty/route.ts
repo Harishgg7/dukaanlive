@@ -1,17 +1,13 @@
+import { getVerifiedBuyerPhone } from "@/lib/supabase/server";
 import { apiErrorResponse, rateLimitResponse } from "@/lib/api";
 import { getPublicLoyaltyStatus } from "@/lib/biDb";
 import { jsonError, jsonFresh } from "@/lib/http";
 import { getClientIp } from "@/lib/rateLimit";
-import { isE164Phone, isShopSlug, normalizePhone } from "@/lib/validation";
+import { isShopSlug, isUuid } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
-/**
- * GET /api/shops/[shopSlug]/loyalty?phone=... -> PublicLoyaltyStatus
- *
- * Returns active rewards and (only when a valid E.164 phone is supplied)
- * that specific phone's points balance in this shop.
- */
+/** Public rewards; balances additionally require an Auth-verified phone matching the receipt. */
 export async function GET(
   request: Request,
   context: { params: Promise<{ shopSlug: string }> },
@@ -26,18 +22,17 @@ export async function GET(
   if (limited) return limited;
 
   const url = new URL(request.url);
-  const rawPhone = url.searchParams.get("phone");
-  let phone: string | null = null;
-  if (rawPhone && rawPhone.trim().length > 0) {
-    const normalized = normalizePhone(rawPhone);
-    if (!isE164Phone(normalized)) {
-      return jsonError(400, "buyer_phone_invalid");
+  const rawCapability = url.searchParams.get("capability");
+  let capability: string | null = null;
+  if (rawCapability && rawCapability.trim().length > 0) {
+    if (!isUuid(rawCapability.trim())) {
+      return jsonError(400, "loyalty_capability_invalid");
     }
-    phone = normalized;
+    capability = rawCapability.trim();
   }
 
   try {
-    const status = await getPublicLoyaltyStatus(shopSlug, phone);
+    const status = await getPublicLoyaltyStatus(shopSlug, capability, await getVerifiedBuyerPhone());
     if (!status) return jsonError(404, "not_found");
     return jsonFresh(status);
   } catch (error) {

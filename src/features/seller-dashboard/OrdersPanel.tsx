@@ -9,6 +9,12 @@ import type {
   PaymentStatus,
   SellerOrder,
 } from "@/lib/contracts";
+import {
+  ACCEPTED_ORDER_STATUSES,
+  PREPARING_ORDER_STATUSES,
+  isAcceptedOrderStatus,
+  isPreparingOrderStatus,
+} from "@/lib/orderStatus";
 import { formatPaise } from "@/lib/money";
 
 import type { ConflictAlert, OrderFilter } from "./types";
@@ -16,11 +22,17 @@ import type { ConflictAlert, OrderFilter } from "./types";
 export type OrdersPanelProps = {
   shopSlug?: string;
   orders: SellerOrder[];
-  busyOrderIds: Record<string, "confirm" | "reject" | "payment" | undefined>;
+  busyOrderIds: Record<
+    string,
+    "confirm" | "reject" | "ready_for_pickup" | "complete" | "payment" | undefined
+  >;
   orderErrors: Record<string, string | undefined>;
   conflict: ConflictAlert | null;
   refreshing: boolean;
-  onOrderAction: (orderId: string, action: "confirm" | "reject") => void;
+  onOrderAction: (
+    orderId: string,
+    action: "confirm" | "reject" | "ready_for_pickup" | "complete",
+  ) => void;
   onPaymentChange: (orderId: string, paymentStatus: PaymentStatus) => void;
   /** Reloads orders only, leaving the menu and any unsaved drafts untouched. */
   onRefreshOrders: () => void;
@@ -49,6 +61,10 @@ function statusPillStyle(status: OrderStatus): string {
       return "border border-[#C58B45]/55 bg-[#C58B45]/20 text-[#30180F]";
     case "confirmed":
       return "border border-[#30180F] bg-[#30180F] text-[#FFF6E9]";
+    case "ready_for_pickup":
+      return "border border-[#12402b]/60 bg-[#e9f5ee] text-[#12402b]";
+    case "completed":
+      return "border border-[#30180F]/30 bg-[#E8D5B9]/60 text-[#30180F]";
     case "rejected":
       return "border border-[#C47756]/55 bg-[#C47756]/18 text-[#30180F]";
   }
@@ -60,6 +76,10 @@ function statusLabel(status: OrderStatus): string {
       return "Pending";
     case "confirmed":
       return "Confirmed";
+    case "ready_for_pickup":
+      return "Ready";
+    case "completed":
+      return "Completed";
     case "rejected":
       return "Rejected";
   }
@@ -146,10 +166,13 @@ function OrderCard({
   onRefresh,
 }: {
   order: SellerOrder;
-  busyState?: "confirm" | "reject" | "payment";
+  busyState?: "confirm" | "reject" | "ready_for_pickup" | "complete" | "payment";
   errorMessage?: string;
   refreshing: boolean;
-  onOrderAction: (orderId: string, action: "confirm" | "reject") => void;
+  onOrderAction: (
+    orderId: string,
+    action: "confirm" | "reject" | "ready_for_pickup" | "complete",
+  ) => void;
   onPaymentChange: (orderId: string, paymentStatus: PaymentStatus) => void;
   onRefresh: () => void;
 }) {
@@ -275,6 +298,40 @@ function OrderCard({
         </div>
       ) : null}
 
+      {order.status === "confirmed" ? (
+        <div className="mt-4 border-t border-[#E8D5B9]/80 pt-4">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onOrderAction(order.orderId, "ready_for_pickup")}
+            className="min-h-12 w-full rounded-2xl bg-[#12402b] px-4 py-2.5 text-sm font-semibold text-[#FFF6E9] shadow-xs transition-all hover:bg-[#0d3020] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busyState === "ready_for_pickup"
+              ? "Updating…"
+              : isPickup
+                ? "Mark ready for pickup"
+                : "Mark ready for delivery"}
+          </button>
+        </div>
+      ) : null}
+
+      {order.status === "ready_for_pickup" ? (
+        <div className="mt-4 border-t border-[#E8D5B9]/80 pt-4">
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => onOrderAction(order.orderId, "complete")}
+            className="min-h-12 w-full rounded-2xl border border-[#12402b] bg-[#e9f5ee] px-4 py-2.5 text-sm font-semibold text-[#12402b] transition-all hover:bg-[#d8ecdf] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busyState === "complete"
+              ? "Completing…"
+              : isPickup
+                ? "Mark collected"
+                : "Mark delivered"}
+          </button>
+        </div>
+      ) : null}
+
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8D5B9]/80 pt-3.5">
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#68412D]">
@@ -364,18 +421,22 @@ export function OrdersPanel({
   const counts = useMemo(() => {
     let pending = 0;
     let confirmed = 0;
+    let ready = 0;
+    let completed = 0;
     let rejected = 0;
     let unpaid = 0;
 
     for (const order of orders) {
       if (order.status === "pending") pending += 1;
       else if (order.status === "confirmed") confirmed += 1;
+      else if (order.status === "ready_for_pickup") ready += 1;
+      else if (order.status === "completed") completed += 1;
       else if (order.status === "rejected") rejected += 1;
       if (order.paymentStatus === "unpaid" && order.status !== "rejected") {
         unpaid += 1;
       }
     }
-    return { all: orders.length, pending, confirmed, rejected, unpaid };
+    return { all: orders.length, pending, confirmed, ready, completed, rejected, unpaid };
   }, [orders]);
 
   const kitchenPrep = useMemo(() => {
@@ -384,7 +445,7 @@ export function OrdersPanel({
 
     for (const order of orders) {
       const included =
-        order.status === "confirmed" ||
+        isPreparingOrderStatus(order.status) ||
         (includePendingPrep && order.status === "pending");
       if (!included) continue;
       orderCount += 1;
@@ -423,7 +484,7 @@ export function OrdersPanel({
     let unpaidCount = 0;
 
     for (const order of orders) {
-      if (order.status !== "confirmed") continue;
+      if (!isAcceptedOrderStatus(order.status)) continue;
       confirmedTotalPaise += order.totalPaise;
       confirmedCount += 1;
 
@@ -468,6 +529,8 @@ export function OrdersPanel({
     { id: "all", label: "All", count: counts.all },
     { id: "pending", label: "Pending", count: counts.pending },
     { id: "confirmed", label: "Confirmed", count: counts.confirmed },
+    { id: "ready_for_pickup", label: "Ready", count: counts.ready },
+    { id: "completed", label: "Completed", count: counts.completed },
     { id: "rejected", label: "Rejected", count: counts.rejected },
   ];
 

@@ -17,6 +17,7 @@ import type {
   ShopSettings,
 } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
+import { isAcceptedOrderStatus } from "@/lib/orderStatus";
 import { renderQrSvg } from "@/lib/qr";
 import {
   isValidUpiId,
@@ -56,6 +57,10 @@ function orderStatusBadge(status: OrderStatus): string {
       return "border-[#C58B45]/60 bg-warning-soft text-warning";
     case "confirmed":
       return "border-success/30 bg-success-soft text-success";
+    case "ready_for_pickup":
+      return "border-success/60 bg-success-soft text-success";
+    case "completed":
+      return "border-ink/20 bg-cream text-ink";
     case "rejected":
       return "border-danger/30 bg-danger-soft text-danger";
   }
@@ -159,8 +164,8 @@ export function DemoSellerPane({
 
     for (const order of orders) {
       if (order.status === "pending") pendingCount += 1;
-      if (order.status === "confirmed") confirmedCount += 1;
-      if (order.status === "rejected") continue;
+      if (isAcceptedOrderStatus(order.status)) confirmedCount += 1;
+      if (!isAcceptedOrderStatus(order.status)) continue;
 
       if (order.paymentMethod === "upi") {
         if (order.paymentStatus === "paid") {

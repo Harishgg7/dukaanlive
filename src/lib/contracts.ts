@@ -113,7 +113,21 @@ export type BatchProductDraft = BatchProductDraftItem[];
 
 export type PaymentMethod = "upi" | "cod";
 
-export type OrderStatus = "pending" | "confirmed" | "rejected";
+/**
+ * Order lifecycle.
+ *
+ * pending -> confirmed -> ready_for_pickup -> completed
+ * pending -> rejected (only from pending)
+ *
+ * Stock moves exactly once, on pending -> confirmed. `ready_for_pickup` and
+ * `completed` are fulfilment progress only; payment is tracked separately.
+ */
+export type OrderStatus =
+  | "pending"
+  | "confirmed"
+  | "ready_for_pickup"
+  | "completed"
+  | "rejected";
 
 export type PaymentStatus = "unpaid" | "paid";
 
@@ -140,6 +154,12 @@ export type OrderRequest = {
   buyerPhone?: string;
   loyaltyRewardId?: string;
   redeemPoints?: number;
+  /**
+   * Receipt capability (`/o/<capability>`) of one of this buyer's own orders in
+   * this shop. Required to redeem points: it proves the phone in this request
+   * owns the balance, so a typed phone number alone can never spend it.
+   */
+  loyaltyCapability?: string;
 };
 
 /** Private response body for a successful checkout. */
