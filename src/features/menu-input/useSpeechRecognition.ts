@@ -185,18 +185,29 @@ export function useSpeechRecognition(
     setPhase("starting");
 
     const recognition = new Constructor();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     const explicitLang = langRef.current?.trim();
     if (explicitLang) {
       recognition.lang = explicitLang;
     } else if (typeof navigator !== "undefined" && navigator.language) {
-      recognition.lang = navigator.language;
+      recognition.lang = navigator.language.startsWith("en") ? "en-IN" : navigator.language;
     } else {
       recognition.lang = "en-IN";
     }
 
+    let pendingInterim = "";
+    let retrySilence = false;
+    let silenceRetries = 0;
+    let stopped = false;
+    const originalStop = recognition.stop.bind(recognition);
+    recognition.stop = () => { stopped = true; originalStop(); };
+    const flushInterim = () => {
+      const text = pendingInterim.trim();
+      pendingInterim = "";
+      if (text) transcriptHandlerRef.current(text);
+    };
     const isCurrent = () => sessionRef.current === session;
 
     recognition.onaudiostart = () => {
@@ -219,7 +230,8 @@ export function useSpeechRecognition(
           interimText += alternative.transcript;
         }
       }
-      setInterim(interimText.trim());
+      pendingInterim = interimText.trim();
+      setInterim(pendingInterim);
       const cleaned = finalText.trim();
       if (cleaned.length > 0) {
         transcriptHandlerRef.current(cleaned);
@@ -228,6 +240,13 @@ export function useSpeechRecognition(
 
     recognition.onerror = (event) => {
       if (!isCurrent()) return;
+      if (event.error === "no-speech" && !stopped && silenceRetries < 1 && !pendingInterim) {
+        silenceRetries += 1;
+        retrySilence = true;
+        setPhase("starting");
+        return;
+      }
+      flushInterim();
       const message = messageForError(event.error);
       if (message) setError(message);
       sessionRef.current += 1;
@@ -239,6 +258,13 @@ export function useSpeechRecognition(
 
     recognition.onend = () => {
       if (!isCurrent()) return;
+      if (retrySilence && !stopped) {
+        retrySilence = false;
+        try { recognition.start(); return; } catch {
+          setError("Microphone retry failed. Try again or dictate using your keyboard microphone.");
+        }
+      }
+      flushInterim();
       sessionRef.current += 1;
       recognitionRef.current = null;
       detach(recognition);
