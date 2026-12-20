@@ -2,7 +2,7 @@
 
 import { useId, useState, type FormEvent } from "react";
 
-import { useSpeechRecognition } from "@/features/menu-input/useSpeechRecognition";
+import { SPEECH_LANGUAGES, useSpeechRecognition } from "@/features/menu-input/useSpeechRecognition";
 import type { DietaryTag, ShopMenu } from "@/lib/contracts";
 import { formatPaise } from "@/lib/money";
 import {
@@ -89,13 +89,14 @@ export function AddProductPanel({
   const [fillNotice, setFillNotice] = useState<string | null>(null);
   const [fillError, setFillError] = useState<string | null>(null);
 
+  const [voiceLanguage, setVoiceLanguage] = useState("en-IN");
   const speech = useSpeechRecognition((transcript) => {
     setNote((previous) => {
       const merged =
         previous.trim().length > 0 ? `${previous.trim()} ${transcript}` : transcript;
       return merged.slice(0, MAX_PROPOSAL_TEXT);
     });
-  });
+  }, { lang: voiceLanguage });
 
   const pricePaise = parseRupeesToPaise(priceInput);
   const parsedCost = parseOptionalCostPaise(costPriceInput);
@@ -340,6 +341,12 @@ export function AddProductPanel({
               Describe the product{" "}
               <span className="normal-case tracking-normal">(type or speak)</span>
             </label>
+            <label className="mt-2 block text-xs text-[#68412D]">
+              Voice language
+              <select value={voiceLanguage} onChange={event => setVoiceLanguage(event.target.value)} disabled={speech.listening} className="ml-2 rounded-lg border border-[#E8D5B9] bg-white p-2">
+                {SPEECH_LANGUAGES.map(language => <option key={language.code} value={language.code}>{language.label}</option>)}
+              </select>
+            </label>
             <textarea
               id={noteId}
               name="productNote"
@@ -400,8 +407,10 @@ export function AddProductPanel({
                     ? "Starting microphone…"
                     : speech.phase === "listening"
                       ? "Listening — speak now."
-                      : "Voice input uses your browser's speech recognition in your device language. Audio is handled by the browser; DukaanLive does not store it."}
+                      : "Voice input uses your browser's speech recognition in the selected language. Audio is handled by the browser; DukaanLive does not store it."}
             </p>
+
+            <p className="mt-2 text-xs text-[#68412D]">If browser speech misses your voice: click the text box and press Windows + H on Windows, or use your phone keyboard microphone. Review the text, then fill product details.</p>
 
             {speech.interim ? (
               <p aria-live="polite" className="mt-1 text-xs italic text-[#68412D]">
